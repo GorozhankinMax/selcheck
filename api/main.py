@@ -1,0 +1,357 @@
+import os, json, hashlib, uuid
+from pathlib import Path
+from datetime import timedelta
+from fastapi import FastAPI, Request, HTTPException, UploadFile, File
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from pydantic import BaseModel, Field
+from api.db.models import *
+from api.db.session import Session, lock
+from api.services import catalog, shipments, inventory, orders, finance, economics
+from api.services.common import *
+from api.adapters import mock
+from api import auth
+
+app = FastAPI(title="SelCheck", version="0.1.0")
+COMMANDS = {
+    "product.save": catalog.product,
+    "settings.save": catalog.settings,
+    "user.save": catalog.user_update,
+    "shipment.create": shipments.create,
+    "shipment.receive": shipments.receive,
+    "shipment.costs": shipments.costs,
+    "order.create": orders.create,
+    "order.ship": orders.ship,
+    "order.buy": orders.buy,
+    "order.cancel": orders.cancel,
+    "order.return": orders.return_order,
+    "inventory.writeoff": inventory.writeoff,
+    "inventory.count": inventory.inventory_count,
+    "expense.create": finance.expense,
+    "expense.void": finance.void_expense,
+    "payout.create": finance.payout,
+    "finance.transaction": finance.transaction,
+    "finance.refund": finance.refund_cash,
+    "mock.order": mock.ingest,
+    "mock.finance": mock.finance_event,
+}
+
+
+class Action(BaseModel):
+    key: str = Field(min_length=16, max_length=128)
+    action: str
+    payload: dict
+
+
+class Login(BaseModel):
+    init_data: str = Field(max_length=16000)
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "service": "SelCheck"}
+
+
+@app.post("/api/auth/telegram")
+def telegram(body: Login):
+    if not os.getenv("BOT_TOKEN"):
+        raise HTTPException(503, "Telegram-бот еще не настроен")
+    try:
+        identity = auth.verify_init_data(body.init_data, os.environ["BOT_TOKEN"])
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(401, "Недействительные данные Telegram")
+    with Session() as db:
+        user = db.scalar(
+            select(User).where(User.telegram_id == identity["id"], User.active == True)
+        )
+        if not user:
+            raise HTTPException(403, "Доступ только для добавленных пользователей")
+        return {"token": auth.issue(user), "user": serialize(user)}
+
+
+@app.post("/api/commands")
+def command(body: Action, request: Request):
+    if body.action not in COMMANDS:
+        raise HTTPException(400, "Неизвестная операция")
+    digest = hashlib.sha256(
+        json.dumps(
+            {"action": body.action, "payload": body.payload},
+            sort_keys=True,
+            ensure_ascii=False,
+        ).encode()
+    ).hexdigest()
+    try:
+        with Session.begin() as db:
+            lock(db)
+            user = auth.current(request, db)
+            if body.action in ["settings.save", "user.save"] and user.role != "admin":
+                raise HTTPException(403, "Нужны права администратора")
+            old = db.get(Command, body.key)
+            if old:
+                if old.actor_id != user.id or old.request_hash != digest:
+                    raise HTTPException(409, "Ключ операции уже использован")
+                return old.result
+            if body.action.startswith("mock.") and os.getenv("ENABLE_MOCK") != "true":
+                raise HTTPException(403, "Mock-режим отключен на сервере")
+            result = COMMANDS[body.action](db, user, body.payload)
+            db.add(
+                Command(
+                    key=body.key, actor_id=user.id, request_hash=digest, result=result
+                )
+            )
+            db.flush()
+            return result
+    except IntegrityError:
+        raise HTTPException(
+            409, "Операция конфликтует с существующими данными. Обновите экран"
+        )
+    except (ValueError, KeyError, TypeError, ArithmeticError) as e:
+        raise HTTPException(
+            422, str(e) if isinstance(e, ValueError) else "Проверьте заполнение полей"
+        )
+
+
+@app.get("/api/state")
+def state(
+    request: Request,
+    start: str | None = None,
+    end: str | None = None,
+    period: str | None = None,
+    start_day: str | None = None,
+    end_day: str | None = None,
+):
+    with Session() as db:
+        user = auth.current(request, db)
+        from zoneinfo import ZoneInfo
+
+        tz = ZoneInfo(economics.config(db).get("timezone", "Europe/Moscow"))
+        local_today = (
+            stamp().astimezone(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+        )
+        if period:
+            b = local_today + timedelta(days=1)
+            if period == "week":
+                a = local_today - timedelta(days=6)
+            elif period == "thirty":
+                a = local_today - timedelta(days=29)
+            elif period == "month":
+                a = local_today.replace(day=1)
+            elif period == "custom":
+                try:
+                    a = datetime.strptime(start_day or "", "%Y-%m-%d").replace(
+                        tzinfo=tz
+                    )
+                    b = datetime.strptime(end_day or "", "%Y-%m-%d").replace(
+                        tzinfo=tz
+                    ) + timedelta(days=1)
+                except ValueError:
+                    raise HTTPException(422, "Укажите начало и конец периода")
+            else:
+                raise HTTPException(422, "Неизвестный период")
+        else:
+            a = stamp(start) if start else stamp() - timedelta(days=30)
+            b = stamp(end) if end else stamp()
+        if a >= b or b - a > timedelta(days=366):
+            raise HTTPException(422, "Период должен составлять от 1 до 366 дней")
+        products = []
+        for p in rows(db, Product):
+            data = serialize(p)
+            data["stock"] = inventory.stock(db, p.id)
+            data["planning"] = economics.procurement(db, p)
+            batches = []
+            total = Decimal(0)
+            quantity = 0
+            for batch in rows(db, Batch, product_id=p.id):
+                r = inventory.balance(db, p.id, "OWN_WAREHOUSE", batch.id)
+                cost = Decimal(batch.total_cost_minor) / batch.quantity
+                batches.append(
+                    {**serialize(batch), "remaining": r, "unit_cost_minor": str(cost)}
+                )
+                total += cost * r
+                quantity += r
+            data["batches"] = batches
+            data["average_cost_minor"] = str(total / quantity) if quantity else None
+            products.append(data)
+        paid = {x.order_id for x in rows(db, PayoutOrder)}
+        oo = []
+        for o in db.scalars(select(Order).order_by(Order.ordered_at.desc())):
+            oo.append(
+                {
+                    **serialize(o),
+                    "items": [serialize(i) for i in rows(db, OrderItem, order_id=o.id)],
+                    "paid": o.id in paid,
+                }
+            )
+        calculated = economics.calculate(db)
+        ss = []
+        for s in db.scalars(select(Shipment).order_by(Shipment.ordered_at.desc())):
+            ss.append(
+                {
+                    **serialize(s),
+                    "items": [
+                        serialize(i) for i in rows(db, ShipmentItem, shipment_id=s.id)
+                    ],
+                    "economics": economics.shipment_economics(db, s.id, calculated),
+                }
+            )
+        return {
+            "user": serialize(user),
+            "products": products,
+            "orders": oo,
+            "shipments": ss,
+            "suppliers": [serialize(x) for x in rows(db, Supplier)],
+            "accounts": [serialize(x) for x in rows(db, Account)],
+            "expenses": [
+                {
+                    **serialize(x),
+                    "product_ids": [
+                        a.product_id for a in rows(db, ExpenseProduct, expense_id=x.id)
+                    ],
+                    "documents": [
+                        serialize(d) for d in rows(db, Document, expense_id=x.id)
+                    ],
+                }
+                for x in rows(db, Expense)
+            ],
+            "users": [serialize(x) for x in rows(db, User)],
+            "settings": economics.config(db),
+            "integrations": [serialize(x) for x in rows(db, Integration)],
+            "report": economics.report(db, a, b, calculated),
+            "mock_enabled": os.getenv("ENABLE_MOCK") == "true",
+            "pending_payout_minor": sum(
+                o["actual_minor"] or 0
+                for o in oo
+                if o["internal_status"] == "BOUGHT" and not o["paid"]
+            ),
+        }
+
+
+@app.get("/api/history/{entity}/{id}")
+def history(entity: str, id: int, request: Request):
+    with Session() as db:
+        auth.current(request, db)
+        q = select(Audit).order_by(Audit.created_at.desc()).limit(300)
+        if entity != "all":
+            q = q.where(Audit.entity == entity, Audit.entity_id == id)
+        result = {"audit": [serialize(x) for x in db.scalars(q)]}
+        if entity == "products":
+            result["movements"] = [
+                serialize(x)
+                for x in db.scalars(
+                    select(Movement)
+                    .where(Movement.product_id == id)
+                    .order_by(Movement.id.desc())
+                    .limit(500)
+                )
+            ]
+        if entity == "orders":
+            result["history"] = [
+                serialize(x) for x in rows(db, OrderHistory, order_id=id)
+            ]
+            result["fees"] = [
+                serialize(x) for x in rows(db, FinancialTransaction, order_id=id)
+            ]
+            result["allocations"] = [
+                {**serialize(a), "product_id": i.product_id, "batch": serialize(b)}
+                for i, a, b in orders.allocations(db, get(db, Order, id))
+            ]
+        return result
+
+
+def storage():
+    import boto3
+
+    return boto3.client(
+        "s3",
+        endpoint_url=os.getenv("S3_ENDPOINT") or None,
+        aws_access_key_id=os.environ["S3_ACCESS_KEY"],
+        aws_secret_access_key=os.environ["S3_SECRET_KEY"],
+        region_name=os.getenv("S3_REGION", "us-east-1"),
+    )
+
+
+@app.post("/api/expenses/{id}/document")
+async def upload(id: int, request: Request, file: UploadFile = File(...)):
+    with Session() as db:
+        auth.current(request, db)
+        get(db, Expense, id)
+    data = await file.read(10 * 1024 * 1024 + 1)
+    if len(data) > 10 * 1024 * 1024:
+        raise HTTPException(413, "Файл больше 10 МБ")
+    typ = (
+        "application/pdf"
+        if data.startswith(b"%PDF-")
+        else (
+            "image/png"
+            if data.startswith(b"\x89PNG\r\n\x1a\n")
+            else (
+                "image/jpeg"
+                if data.startswith(b"\xff\xd8\xff")
+                else (
+                    "image/webp"
+                    if data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+                    else None
+                )
+            )
+        )
+    )
+    if not typ:
+        raise HTTPException(422, "Поддерживаются PDF, PNG, JPEG и WebP")
+    key = "receipts/" + str(uuid.uuid4())
+    client = storage()
+    client.put_object(
+        Bucket=os.environ["S3_BUCKET"], Key=key, Body=data, ContentType=typ
+    )
+    try:
+        with Session.begin() as db:
+            lock(db)
+            user = auth.current(request, db)
+            get(db, Expense, id)
+            doc = Document(
+                expense_id=id,
+                key=key,
+                filename=Path(file.filename or "document").name,
+                content_type=typ,
+                size=len(data),
+            )
+            db.add(doc)
+            db.flush()
+            audit(
+                db,
+                user,
+                "expenses",
+                id,
+                "Прикреплен документ",
+                after={"document_id": doc.id},
+            )
+            return serialize(doc)
+    except Exception:
+        client.delete_object(Bucket=os.environ["S3_BUCKET"], Key=key)
+        raise
+
+
+@app.get("/api/documents/{id}")
+def document(id: int, request: Request):
+    with Session() as db:
+        auth.current(request, db)
+        doc = get(db, Document, id)
+        obj = storage().get_object(Bucket=os.environ["S3_BUCKET"], Key=doc.key)
+        return Response(
+            obj["Body"].read(),
+            media_type=doc.content_type,
+            headers={
+                "Content-Disposition": "attachment",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+
+STATIC = Path(__file__).resolve().parent.parent / "web" / "dist"
+if STATIC.exists():
+    app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
+
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC / "index.html")

@@ -1,0 +1,169 @@
+from decimal import Decimal
+from api.db.models import *
+from .common import *
+from .inventory import move
+
+
+def create(db, user, p):
+    if not p.get("items"):
+        fail("Добавьте позиции")
+    supplier_name = p.get("supplier", "").strip()
+    if not supplier_name:
+        fail("Укажите поставщика")
+    suppliers = rows(db, Supplier, name=supplier_name)
+    supplier = suppliers[0] if suppliers else Supplier(name=supplier_name)
+    db.add(supplier)
+    db.flush()
+    s = Shipment(
+        number=p["number"].strip(),
+        supplier_id=supplier.id,
+        ordered_at=stamp(p.get("date")),
+        comment=p.get("comment", ""),
+    )
+    if not s.number:
+        fail("Укажите номер поставки")
+    db.add(s)
+    db.flush()
+    total = 0
+    for i in p["items"]:
+        product = get(db, Product, integer(i["product_id"], 1))
+        q = integer(i["quantity"], 1)
+        cost = money(i["unit_cost"]) * q
+        total += cost
+        dims = {
+            k: integer(i.get(k, getattr(product, k)))
+            for k in ["weight_g", "length_mm", "width_mm", "height_mm"]
+        }
+        db.add(
+            ShipmentItem(
+                shipment_id=s.id,
+                product_id=product.id,
+                quantity=q,
+                purchase_minor=cost,
+                **dims
+            )
+        )
+        move(db, user, product.id, "CHINA_IN_TRANSIT", q, "PURCHASE", shipment=s.id)
+    db.add(
+        Cash(
+            amount_minor=-total,
+            date=s.ordered_at,
+            label="Закупка " + s.number,
+            shipment_id=s.id,
+        )
+    )
+    audit(db, user, "shipments", s.id, "Создана поставка", after=p)
+    return {"id": s.id}
+
+
+def receive(db, user, p):
+    s = get(db, Shipment, p["id"])
+    if s.status == "RECEIVED":
+        return {"id": s.id}
+    items = rows(db, ShipmentItem, shipment_id=s.id)
+    received = {integer(i["id"], 1): integer(i["received"]) for i in p["items"]}
+    if len(received) != len(p["items"]) or set(received) != set(i.id for i in items):
+        fail("Укажите фактическое количество для каждой позиции")
+    s.received_at = stamp(p.get("date"))
+    if s.received_at < stamp(s.ordered_at):
+        fail("Приемка не может быть раньше заказа поставки")
+    for i in items:
+        n = received[i.id]
+        if n > i.quantity:
+            fail("Излишек оформите инвентаризацией с известной себестоимостью")
+        i.received = n
+        # Shortages are an explicit inventory loss; costs divide across ordered units.
+        b = Batch(
+            product_id=i.product_id,
+            shipment_item_id=i.id,
+            quantity=i.quantity,
+            total_cost_minor=i.purchase_minor + i.delivery_minor + i.direct_minor,
+            preliminary=s.delivery_minor is None,
+            received_at=s.received_at,
+        )
+        db.add(b)
+        db.flush()
+        move(
+            db,
+            user,
+            i.product_id,
+            "CHINA_IN_TRANSIT",
+            -i.quantity,
+            "RECEIPT",
+            shipment=s.id,
+        )
+        move(
+            db,
+            user,
+            i.product_id,
+            "OWN_WAREHOUSE",
+            i.quantity,
+            "RECEIPT",
+            b.id,
+            shipment=s.id,
+        )
+        move(
+            db,
+            user,
+            i.product_id,
+            "OWN_WAREHOUSE",
+            n - i.quantity,
+            "SHORTAGE",
+            b.id,
+            shipment=s.id,
+        )
+    s.status = "RECEIVED"
+    audit(db, user, "shipments", s.id, "Принята поставка", after=p)
+    return {"id": s.id}
+
+
+def costs(db, user, p):
+    s = get(db, Shipment, p["id"])
+    before = serialize(s)
+    items = rows(db, ShipmentItem, shipment_id=s.id)
+    delivery = money(p["delivery"])
+    direct = money(p.get("direct", "0"))
+    if p.get("shares"):
+        shares = {integer(x["id"], 1): money(x["amount"]) for x in p["shares"]}
+        if set(shares) != set(x.id for x in items) or sum(shares.values()) != delivery:
+            fail("Распределение должно точно совпадать с доставкой")
+        allocated = [shares[i.id] for i in items]
+    else:
+        divisor = Decimal(str(p.get("volumetric_divisor", 5000)))
+        if divisor <= 0:
+            fail("Делитель объемного веса должен быть положительным")
+        # grams vs dimensional grams: mm³ / divisor (5000 cm³/kg).
+        weights = [
+            max(
+                Decimal(i.weight_g),
+                Decimal(i.length_mm * i.width_mm * i.height_mm) / divisor,
+            )
+            * i.quantity
+            for i in items
+        ]
+        allocated = split(delivery, weights) if delivery else [0] * len(items)
+    extra = (
+        split(direct, [i.purchase_minor or i.quantity for i in items])
+        if direct
+        else [0] * len(items)
+    )
+    diff = delivery + direct - (s.delivery_minor or 0) - s.direct_minor
+    if diff:
+        db.add(
+            Cash(
+                amount_minor=-diff,
+                date=stamp(p.get("date")),
+                label="Доставка / прямые расходы " + s.number,
+                shipment_id=s.id,
+            )
+        )
+    s.delivery_minor = delivery
+    s.direct_minor = direct
+    for i, d, e in zip(items, allocated, extra):
+        i.delivery_minor = d
+        i.direct_minor = e
+        for b in rows(db, Batch, shipment_item_id=i.id):
+            b.total_cost_minor = i.purchase_minor + d + e
+            b.preliminary = False
+    audit(db, user, "shipments", s.id, "Уточнена себестоимость", before, serialize(s))
+    return {"id": s.id}

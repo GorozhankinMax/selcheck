@@ -1,0 +1,1310 @@
+import { useEffect, useState, ReactNode } from "react";
+import {
+  Package,
+  Truck,
+  ArrowUpRight,
+  ChevronRight,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Wallet,
+  History,
+  Settings,
+  Check,
+  Box,
+  ArrowLeft,
+  ClipboardCheck,
+  Download,
+} from "lucide-react";
+import {
+  Row,
+  State,
+  rub,
+  date,
+  statuses,
+  locations,
+  api,
+  downloadDocument,
+} from "./api";
+import {
+  Card,
+  Empty,
+  Heading,
+  Metric,
+  Money,
+  Tabs,
+  Chart,
+  LinkRow,
+} from "./ui";
+export type ViewProps = {
+  data: State;
+  periodControl?: ReactNode;
+  reload?: () => Promise<void>;
+  go: (view: string, id?: number) => void;
+  open: (kind: string, item?: Row) => void;
+  act: (action: string, payload: Row, confirmation?: string) => Promise<void>;
+  id?: number;
+};
+const sumUnits = (orders: Row[]) =>
+  orders.reduce(
+    (s, o) => s + o.items.reduce((n: number, i: Row) => n + i.quantity, 0),
+    0,
+  );
+function OrderCard({
+  o,
+  data,
+  go,
+  select,
+  checked,
+}: {
+  o: Row;
+  data: State;
+  go: ViewProps["go"];
+  select?: () => void;
+  checked?: boolean;
+}) {
+  return (
+    <div className="order-row">
+      {select && (
+        <input
+          aria-label={"Выбрать заказ " + o.id}
+          type="checkbox"
+          checked={checked}
+          onChange={select}
+        />
+      )}
+      <button className="order-main" onClick={() => go("order", o.id)}>
+        <span
+          className={
+            "channel-icon " +
+            data.accounts.find((a) => a.id === o.account_id)?.marketplace
+          }
+        >
+          {data.accounts.find((a) => a.id === o.account_id)?.marketplace ===
+          "ozon"
+            ? "O"
+            : data.accounts.find((a) => a.id === o.account_id)?.marketplace ===
+                "yandex"
+              ? "Я"
+              : "A"}
+        </span>
+        <span>
+          <b>
+            {o.items
+              .map(
+                (i: Row) =>
+                  `${data.products.find((p) => p.id === i.product_id)?.name} ×${i.quantity}`,
+              )
+              .join(", ")}
+          </b>
+          <small>
+            {data.accounts.find((a) => a.id === o.account_id)?.name} · #
+            {o.external_order_id || o.id}
+          </small>
+          <small>{date(o.ordered_at)}</small>
+        </span>
+        <span className="order-amount">
+          <b>{rub(o.original_minor)}</b>
+          <small className={"status " + o.internal_status}>
+            {statuses[o.internal_status]}
+          </small>
+        </span>
+      </button>
+    </div>
+  );
+}
+export function Home({ data, go, open, periodControl }: ViewProps) {
+  const r = data.report;
+  const pending = data.orders.filter((o) => o.internal_status === "RESERVED");
+  return (
+    <>
+      <Heading
+        title="Обзор бизнеса"
+        sub="Все важное — под контролем"
+        action={
+          <button
+            className="icon-button"
+            aria-label="Настройки"
+            onClick={() => go("settings")}
+          >
+            <Settings size={21} />
+          </button>
+        }
+      />
+      <Card className="today-card">
+        <div className="section-label">
+          <span className="live-dot" />
+          СЕГОДНЯ
+          <span>
+            {new Date().toLocaleDateString("ru-RU", {
+              day: "numeric",
+              month: "long",
+              timeZone: data.settings.timezone,
+            })}
+          </span>
+        </div>
+        <div className="two">
+          <Metric
+            label="Заказано"
+            value={rub(r.today.ordered)}
+            sub={`${r.today.ordered_units} шт.`}
+          />
+          <Metric
+            label="Выкуплено"
+            value={rub(r.today.bought)}
+            sub={`${r.today.bought_units} шт.`}
+          />
+        </div>
+      </Card>
+      {pending.length > 0 && (
+        <button className="dispatch-banner" onClick={() => go("dispatch")}>
+          <span className="icon-tile">
+            <Truck />
+          </span>
+          <span>
+            <b>К отправке</b>
+            <small>
+              {pending.length} заказов · {sumUnits(pending)} товаров
+            </small>
+          </span>
+          <ChevronRight />
+        </button>
+      )}
+      {periodControl}
+      <div className="section-title">
+        <h2>За выбранный период</h2>
+        <span className="muted">По дате заказа</span>
+      </div>
+      <Card>
+        <div className="metrics-grid">
+          <Metric
+            label="Заказано"
+            value={rub(r.total.ordered)}
+            sub={`${r.total.ordered_units} шт.`}
+          />
+          <Metric
+            label="Выкуплено"
+            value={rub(r.total.revenue)}
+            sub={`${r.total.bought_units} шт.`}
+          />
+          <Metric
+            label="Чистая прибыль"
+            value={<Money value={r.total.net_profit} />}
+            sub={r.total.preliminary ? "Предварительная" : "По текущим данным"}
+          />
+          <Metric
+            label="Маржа бизнеса"
+            value={`${r.total.revenue ? ((r.total.net_profit / r.total.revenue) * 100).toFixed(1) : "0"}%`}
+            sub="От выручки выкупов"
+          />
+        </div>
+        <Chart points={r.chart} />
+      </Card>
+      <div className="two compact">
+        <Card>
+          <Package size={20} className="blue" />
+          <Metric
+            label="Доступно на складе"
+            value={
+              data.products.reduce((s, p) => s + p.stock.available, 0) + " шт."
+            }
+          />
+        </Card>
+        <Card>
+          <Truck size={20} className="blue" />
+          <Metric
+            label="В пути из Китая"
+            value={
+              data.products.reduce((s, p) => s + p.stock.CHINA_IN_TRANSIT, 0) +
+              " шт."
+            }
+          />
+        </Card>
+      </div>
+      <Card>
+        <LinkRow
+          icon={<Box size={19} />}
+          onClick={() => go("shipments")}
+          sub={`${data.shipments.filter((s) => s.status === "TRANSIT").length} текущих поставок`}
+        >
+          Поставки из Китая
+        </LinkRow>
+        <LinkRow
+          icon={<ArrowUpRight size={19} />}
+          onClick={() => go("planning")}
+          sub="Что и сколько заказать"
+        >
+          Планирование закупок
+        </LinkRow>
+        {data.pending_payout_minor > 0 && (
+          <LinkRow
+            icon={<Wallet size={19} />}
+            onClick={() => open("payout")}
+            sub={rub(data.pending_payout_minor)}
+          >
+            Ожидается выплата
+          </LinkRow>
+        )}
+      </Card>
+      {!data.products.length && (
+        <Empty
+          title="Начните с первого товара"
+          text="Затем создайте поставку и примите ее на склад — можно будет добавлять продажи."
+          action={
+            <button className="primary" onClick={() => open("product")}>
+              Добавить товар
+            </button>
+          }
+        />
+      )}
+    </>
+  );
+}
+export function Sales({ data, go }: ViewProps) {
+  const [mp, setMp] = useState("all");
+  const [status, setStatus] = useState("active");
+  const period = data.report.period;
+  const orders = data.orders.filter((o) => {
+    const within =
+      new Date(o.ordered_at) >= new Date(period.from) &&
+      new Date(o.ordered_at) < new Date(period.to);
+    const channel =
+      mp === "all" ||
+      data.accounts.find((a) => a.id === o.account_id)?.marketplace === mp;
+    const matches =
+      status === "all"
+        ? true
+        : status === "active"
+          ? !["CANCELLED", "RETURNED"].includes(o.internal_status)
+          : status === "returns"
+            ? ["CANCELLED", "RETURNED"].includes(o.internal_status)
+            : o.internal_status === status;
+    return within && channel && matches;
+  });
+  return (
+    <>
+      <Heading title="Продажи" sub="Заказы, выкупы и возвраты" />
+      <Card className="two">
+        <Metric
+          label="Заказано"
+          value={rub(data.report.total.ordered)}
+          sub={`${data.report.total.ordered_units} шт.`}
+        />
+        <Metric
+          label="Выкуплено"
+          value={rub(data.report.total.revenue)}
+          sub={`${data.report.total.bought_units} шт.`}
+        />
+      </Card>
+      <Tabs
+        value={mp}
+        onChange={setMp}
+        options={[
+          { id: "all", label: "Все" },
+          { id: "ozon", label: "Ozon" },
+          { id: "yandex", label: "Яндекс" },
+          { id: "avito", label: "Авито" },
+        ]}
+      />
+      <Tabs
+        value={status}
+        onChange={setStatus}
+        options={[
+          { id: "active", label: "Активные" },
+          { id: "all", label: "Все" },
+          { id: "RESERVED", label: "К отправке" },
+          { id: "DELIVERY", label: "В пути" },
+          { id: "BOUGHT", label: "Выкупленные" },
+          { id: "returns", label: "Отмены / возвраты" },
+        ]}
+      />
+      <Card className="list-card">
+        {orders.map((o) => (
+          <OrderCard key={o.id} o={o} data={data} go={go} />
+        ))}
+        {!orders.length && (
+          <Empty text="За выбранный период и по этим фильтрам заказов нет." />
+        )}
+      </Card>
+    </>
+  );
+}
+export function Dispatch({ data, go, act }: ViewProps) {
+  const [selected, setSelected] = useState<number[]>([]);
+  const orders = data.orders.filter((o) => o.internal_status === "RESERVED");
+  const picking: Row = {};
+  orders.forEach((o) =>
+    o.items.forEach(
+      (i: Row) =>
+        (picking[i.product_id] = (picking[i.product_id] || 0) + i.quantity),
+    ),
+  );
+  async function send(ids: number[]) {
+    await act(
+      "order.ship",
+      { ids },
+      `Отметить отправленными ${ids.length} заказов / ${sumUnits(orders.filter((o) => ids.includes(o.id)))} товаров? Товар будет списан со склада.`,
+    );
+    setSelected([]);
+  }
+  return (
+    <>
+      <Heading
+        title="К отправке"
+        sub={`${orders.length} заказов · ${sumUnits(orders)} товаров`}
+      />
+      <Card>
+        <h2>Сегодня собрать</h2>
+        {Object.entries(picking).map(([id, n]) => (
+          <div className="detail-line" key={id}>
+            <span>{data.products.find((p) => p.id === Number(id))?.name}</span>
+            <b>{n as number} шт.</b>
+          </div>
+        ))}
+      </Card>
+      {data.accounts.map((a) => {
+        const group = orders.filter((o) => o.account_id === a.id);
+        return (
+          group.length > 0 && (
+            <div key={a.id}>
+              <div className="section-title">
+                <h2>
+                  {a.name} · {group.length}
+                </h2>
+                <button
+                  className="text-button"
+                  onClick={() => send(group.map((o) => o.id))}
+                >
+                  Отправить все
+                </button>
+              </div>
+              <Card className="list-card">
+                {group.map((o) => (
+                  <div key={o.id}>
+                    <OrderCard
+                      o={o}
+                      data={data}
+                      go={go}
+                      checked={selected.includes(o.id)}
+                      select={() =>
+                        setSelected(
+                          selected.includes(o.id)
+                            ? selected.filter((id) => id !== o.id)
+                            : [...selected, o.id],
+                        )
+                      }
+                    />
+                    <button
+                      className="secondary row-action"
+                      onClick={() => send([o.id])}
+                    >
+                      <Check size={15} />
+                      Отправлено
+                    </button>
+                  </div>
+                ))}
+              </Card>
+            </div>
+          )
+        );
+      })}
+      {selected.length > 0 && (
+        <button
+          className="primary sticky-action"
+          onClick={() => send(selected)}
+        >
+          Отправлено · {selected.length}
+        </button>
+      )}
+      {!orders.length && (
+        <Empty
+          title="Все отправлено"
+          text="Новые заказы появятся здесь после создания и резервирования товара."
+        />
+      )}
+    </>
+  );
+}
+export function Products({ data, go, open }: ViewProps) {
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState("all");
+  const products = data.products.filter(
+    (p) =>
+      (filter === "archived" ? !p.active : p.active) &&
+      p.name.toLowerCase().includes(q.toLowerCase()) &&
+      (filter === "all" || filter === "archived" ||
+        (filter === "low" && p.planning.priority !== "normal") ||
+        (filter === "transit" && p.stock.CHINA_IN_TRANSIT > 0)),
+  );
+  return (
+    <>
+      <Heading
+        title="Товары"
+        sub={`${data.products.filter((p) => p.active).length} моделей в ассортименте`}
+        action={
+          <button
+            className="icon-button"
+            aria-label="Добавить товар"
+            onClick={() => open("product")}
+          >
+            <Plus />
+          </button>
+        }
+      />
+      <label className="search">
+        <Search size={18} />
+        <input
+          placeholder="Найти товар"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+      </label>
+      <Tabs
+        options={[
+          { id: "all", label: "Все" },
+          { id: "low", label: "Заканчиваются" },
+          { id: "transit", label: "В пути" },
+          { id: "archived", label: "Архив" },
+        ]}
+        value={filter}
+        onChange={setFilter}
+      />
+      {products.map((p) => (
+        <button
+          key={p.id}
+          className="product-card card"
+          onClick={() => go("product", p.id)}
+        >
+          <span className="product-art">
+            <Package size={30} strokeWidth={1.3} />
+          </span>
+          <span className="product-copy">
+            <b>{p.name}</b>
+            <strong>
+              {p.stock.available} <small>шт. доступно</small>
+            </strong>
+            <small>
+              {p.stock.CHINA_IN_TRANSIT > 0
+                ? `${p.stock.CHINA_IN_TRANSIT} в пути · `
+                : ""}
+              Заказано за 30 дней:{" "}
+              {Math.round(Number(p.planning.rates["30"]) * 30)} шт.
+            </small>
+            <small>
+              Средняя себестоимость:{" "}
+              {p.average_cost_minor
+                ? rub(p.average_cost_minor)
+                : "нет остатков"}
+            </small>
+          </span>
+          <ChevronRight size={18} />
+        </button>
+      ))}
+      {!products.length && <Empty text="Добавьте товар или измените фильтр." />}
+      <Card>
+        <LinkRow
+          icon={<ClipboardCheck size={18} />}
+          onClick={() => open("inventory")}
+        >
+          Инвентаризация
+        </LinkRow>
+        <LinkRow
+          icon={<ArrowUpRight size={18} />}
+          onClick={() => go("planning")}
+        >
+          Планирование закупок
+        </LinkRow>
+      </Card>
+    </>
+  );
+}
+function Economy({ x }: { x: Row }) {
+  return (
+    <>
+      <div className="two">
+        <Metric
+          label="Выкуплено"
+          value={rub(x.revenue)}
+          sub={`${x.bought_units} шт.`}
+        />
+        <Metric
+          label="Прибыль товара"
+          value={<Money value={x.profit} />}
+          sub={`Маржа ${Number(x.margin).toFixed(1)}%`}
+        />
+      </div>
+      <div className="detail-line">
+        <span>Прибыль / шт.</span>
+        <Money value={x.bought_units ? x.profit / x.bought_units : 0} />
+      </div>
+      <details>
+        <summary>Из чего складывается прибыль</summary>
+        {[
+          ["Выручка", "revenue"],
+          ["FIFO-себестоимость", "cost"],
+          ["Расходы площадки", "fees"],
+          ["Расчетный налог", "tax"],
+          ["Относимые расходы", "expenses"],
+        ].map(([label, key]) => (
+          <div className="detail-line" key={key}>
+            <span>{label}</span>
+            <b>{rub(x[key])}</b>
+          </div>
+        ))}
+      </details>
+    </>
+  );
+}
+export function ProductDetail({ data, id, go, open }: ViewProps) {
+  const p = data.products.find((p) => p.id === id);
+  if (!p) return <Empty />;
+  const x = data.report.groups.product_id[p.id];
+  return (
+    <>
+      <Heading
+        title={p.name}
+        sub={p.sku}
+        action={
+          <button
+            aria-label="Редактировать"
+            className="icon-button"
+            onClick={() => open("product", p)}
+          >
+            <SlidersHorizontal size={20} />
+          </button>
+        }
+      />
+      <Card>
+        <div className="stock-hero">
+          <span>Доступно к продаже</span>
+          <strong>
+            {p.stock.available}
+            <small> шт.</small>
+          </strong>
+        </div>
+        <div className="stock-grid">
+          {Object.entries(locations)
+            .filter(([k]) => k !== "available")
+            .map(([key, label]) => (
+              <div key={key}>
+                <span>{label}</span>
+                <b>{p.stock[key]}</b>
+              </div>
+            ))}
+        </div>
+        <p className="muted">Доступно = собственный склад − резерв</p>
+      </Card>
+      <div className="two">
+        <button
+          className="secondary"
+          onClick={() => open("writeoff", { product_id: p.id })}
+        >
+          Списать
+        </button>
+        <button
+          className="secondary"
+          onClick={() => go("product-history", p.id)}
+        >
+          Движения товара
+        </button>
+      </div>
+      <div className="section-title">
+        <h2>Экономика за период</h2>
+      </div>
+      <Card>
+        {x ? (
+          <Economy x={x} />
+        ) : (
+          <p className="muted">Заказов за период нет.</p>
+        )}
+      </Card>
+      <Card>
+        <h2>По площадкам</h2>
+        {Object.entries(
+          data.report.groups.product_marketplace?.[p.id] || {},
+        ).map(([mp, stats]) => (
+          <details key={mp}>
+            <summary>
+              {({ ozon: "Ozon", yandex: "Яндекс", avito: "Авито" } as Row)[mp]}
+            </summary>
+            <Economy x={stats as Row} />
+          </details>
+        ))}
+      </Card>
+      <Card>
+        <h2>FIFO-партии</h2>
+        {p.batches
+          .filter((b: Row) => b.remaining > 0)
+          .map((b: Row) => (
+            <div key={b.id} className="detail-line">
+              <span>
+                Партия #{b.id}
+                <small>
+                  {b.preliminary
+                    ? "Предварительная стоимость"
+                    : "Стоимость уточнена"}
+                </small>
+              </span>
+              <b>
+                {b.remaining} × {rub(b.unit_cost_minor)}
+              </b>
+            </div>
+          ))}
+        <div className="detail-line">
+          <span>Средняя по остаткам</span>
+          <b>{p.average_cost_minor ? rub(p.average_cost_minor) : "—"}</b>
+        </div>
+      </Card>
+      <PlanningCard p={p} />
+      <button className="secondary full" onClick={() => go("shipments")}>
+        Связанные поставки
+      </button>
+    </>
+  );
+}
+function PlanningCard({ p }: { p: Row }) {
+  const x = p.planning;
+  return (
+    <Card>
+      <div className="section-title">
+        <h2>{p.name}</h2>
+        <span className={"priority " + x.priority}>
+          {x.priority === "critical"
+            ? "Критично"
+            : x.priority === "soon"
+              ? "Скоро"
+              : "Нормально"}
+        </span>
+      </div>
+      <div className="two">
+        <Metric label="Рекомендуется заказать" value={x.recommended + " шт."} />
+        <Metric
+          label="Запаса примерно"
+          value={
+            x.coverage ? Math.floor(Number(x.coverage)) + " дн." : "Нет спроса"
+          }
+        />
+      </div>
+      <details>
+        <summary>Почему столько?</summary>
+        <p className="muted">{x.formula}</p>
+        <div className="detail-line">
+          <span>Доступно / в пути</span>
+          <b>
+            {p.stock.available} / {p.stock.CHINA_IN_TRANSIT}
+          </b>
+        </div>
+        {[7, 30, 90].map((d) => (
+          <div className="detail-line" key={d}>
+            <span>{d} дней · заказы</span>
+            <b>{Number(x.rates[d]).toFixed(2)} шт./день</b>
+          </div>
+        ))}
+        <div className="detail-line">
+          <span>Темп с поправкой на отмены</span>
+          <b>{Number(x.speed).toFixed(2)} шт./день</b>
+        </div>
+        <div className="detail-line">
+          <span>Срок / целевой запас</span>
+          <b>
+            {x.lead_days} / {x.target_days} дней
+          </b>
+        </div>
+      </details>
+    </Card>
+  );
+}
+export function Planning({ data }: ViewProps) {
+  return (
+    <>
+      <Heading
+        title="Следующая закупка"
+        sub="По спросу, остаткам и срокам доставки"
+      />
+      {[...data.products]
+        .filter((p) => p.active)
+        .sort(
+          (a, b) =>
+            Number(a.planning.coverage ?? Infinity) -
+            Number(b.planning.coverage ?? Infinity),
+        )
+        .map((p) => (
+          <PlanningCard key={p.id} p={p} />
+        ))}
+      {!data.products.length && <Empty />}
+    </>
+  );
+}
+export function Shipments({ data, go, open }: ViewProps) {
+  const [filter, setFilter] = useState("TRANSIT");
+  const shipments = data.shipments.filter(
+    (s) => filter === "all" || s.status === filter,
+  );
+  return (
+    <>
+      <Heading
+        title="Поставки"
+        sub="От закупки до собственного склада"
+        action={
+          <button
+            className="icon-button"
+            aria-label="Создать поставку"
+            onClick={() => open("shipment")}
+          >
+            <Plus />
+          </button>
+        }
+      />
+      <Tabs
+        value={filter}
+        onChange={setFilter}
+        options={[
+          { id: "TRANSIT", label: "В пути" },
+          { id: "RECEIVED", label: "Полученные" },
+          { id: "all", label: "Все" },
+        ]}
+      />
+      {shipments.map((s) => (
+        <Card key={s.id}>
+          <button className="order-main" onClick={() => go("shipment", s.id)}>
+            <span className="icon-tile">
+              <Truck />
+            </span>
+            <span>
+              <b>Поставка {s.number}</b>
+              <small>
+                {data.suppliers.find((x) => x.id === s.supplier_id)?.name} ·{" "}
+                {date(s.ordered_at)}
+              </small>
+              <small>
+                {s.items.reduce((n: number, i: Row) => n + i.quantity, 0)} шт. ·{" "}
+                {s.status === "TRANSIT" ? "В пути" : "Принята"}
+              </small>
+            </span>
+            <ChevronRight size={18} />
+          </button>
+          <div className="detail-line">
+            <span>Вложено</span>
+            <b>{rub(s.economics.invested)}</b>
+          </div>
+          {s.delivery_minor === null && (
+            <span className="tag">Доставка еще неизвестна</span>
+          )}
+        </Card>
+      ))}
+      {!shipments.length && <Empty text="Поставок с таким статусом нет." />}
+    </>
+  );
+}
+export function ShipmentDetail({ data, id, open }: ViewProps) {
+  const s = data.shipments.find((x) => x.id === id);
+  if (!s) return <Empty />;
+  const e = s.economics;
+  return (
+    <>
+      <Heading
+        title={"Поставка " + s.number}
+        sub={
+          s.status === "TRANSIT"
+            ? "Товар в пути"
+            : "Принята " + date(s.received_at)
+        }
+      />
+      <Card>
+        {s.items.map((i: Row) => (
+          <div className="detail-line" key={i.id}>
+            <span>
+              {data.products.find((p) => p.id === i.product_id)?.name}
+              <small>
+                {i.quantity} заказано{" "}
+                {i.received !== null ? `· ${i.received} принято` : ""}
+              </small>
+            </span>
+            <b>
+              {rub(i.purchase_minor)}
+              <small>Доставка {rub(i.delivery_minor)}</small>
+            </b>
+          </div>
+        ))}
+        <div className="detail-line">
+          <span>Доставка</span>
+          <b>
+            {s.delivery_minor === null ? "Неизвестна" : rub(s.delivery_minor)}
+          </b>
+        </div>
+        <div className="detail-line">
+          <span>Прямые расходы</span>
+          <b>{rub(s.direct_minor)}</b>
+        </div>
+        <p className="muted">{s.comment}</p>
+      </Card>
+      <div className="two">
+        {s.status === "TRANSIT" && (
+          <button className="primary" onClick={() => open("receive", s)}>
+            Принять поставку
+          </button>
+        )}
+        <button className="secondary" onClick={() => open("costs", s)}>
+          Внести доставку
+        </button>
+      </div>
+      <h2>Экономика партии</h2>
+      <Card>
+        <div className="metrics-grid">
+          <Metric label="Вложено" value={rub(e.invested)} />
+          <Metric label="Оборот выкупов" value={rub(e.revenue)} />
+          <Metric label="Прибыль" value={<Money value={e.profit} />} />
+          <Metric
+            label="ROI"
+            value={e.roi ? Number(e.roi).toFixed(1) + "%" : "—"}
+          />
+        </div>
+        <div className="detail-line">
+          <span>Выкуплено / осталось на складах</span>
+          <b>
+            {e.bought_units} / {e.remaining} шт.
+          </b>
+        </div>
+        {e.preliminary && (
+          <p className="notice">
+            Себестоимость предварительная: доставка не внесена.
+          </p>
+        )}
+      </Card>
+    </>
+  );
+}
+export function OrderDetail({ data, id, open, act, go }: ViewProps) {
+  const o = data.orders.find((o) => o.id === id);
+  if (!o) return <Empty />;
+  return (
+    <>
+      <Heading
+        title={"Заказ #" + (o.external_order_id || o.id)}
+        sub={data.accounts.find((a) => a.id === o.account_id)?.name}
+      />
+      <Card>
+        <span className={"status " + o.internal_status}>
+          {statuses[o.internal_status]}
+        </span>
+        {o.items.map((i: Row) => (
+          <div className="detail-line" key={i.id}>
+            <span>
+              {data.products.find((p) => p.id === i.product_id)?.name} ×
+              {i.quantity}
+            </span>
+            <b>{rub(i.price_minor * i.quantity)}</b>
+          </div>
+        ))}
+        <div className="detail-line">
+          <span>Первоначальная сумма</span>
+          <b>{rub(o.original_minor)}</b>
+        </div>
+        {o.actual_minor !== null && (
+          <div className="detail-line">
+            <span>Фактический выкуп</span>
+            <b>{rub(o.actual_minor)}</b>
+          </div>
+        )}
+        <p className="muted">
+          Заказ: {date(o.ordered_at)}
+          <br />
+          Отправка: {o.shipped_at ? date(o.shipped_at) : "—"}
+          <br />
+          Выкуп: {o.bought_at ? date(o.bought_at) : "—"}
+        </p>
+        {o.external_status && (
+          <p className="muted">Внешний статус: {o.external_status}</p>
+        )}
+        {o.sync_source === "mock" && (
+          <span className="tag">Тестовый заказ</span>
+        )}
+      </Card>
+      <div className="action-grid">
+        {o.internal_status === "RESERVED" && (
+          <button
+            className="primary"
+            onClick={() =>
+              act("order.ship", { ids: [o.id] }, "Товар передан в доставку?")
+            }
+          >
+            Отправлено
+          </button>
+        )}
+        {["DELIVERY", "BOUGHT"].includes(o.internal_status) && (
+          <button className="primary" onClick={() => open("buy", o)}>
+            {o.internal_status === "BOUGHT" ? "Уточнить выкуп" : "Выкуплен"}
+          </button>
+        )}
+        {["RESERVED", "DELIVERY"].includes(o.internal_status) && (
+          <button
+            className="secondary"
+            onClick={() =>
+              act(
+                "order.cancel",
+                { id: o.id },
+                "Отменить заказ? Если он отправлен, физический возврат нужно оформить отдельно.",
+              )
+            }
+          >
+            Отменить заказ
+          </button>
+        )}
+        {o.shipped_at &&
+          ["BOUGHT", "DELIVERY", "CANCELLED"].includes(o.internal_status) && (
+            <button
+              className="secondary"
+              onClick={() =>
+                open("return", {
+                  ...o,
+                  destination:
+                    data.accounts.find((a) => a.id === o.account_id)
+                      ?.marketplace === "avito"
+                      ? "OWN_WAREHOUSE"
+                      : "MARKETPLACE_WAREHOUSE",
+                })
+              }
+            >
+              Принять возврат
+            </button>
+          )}
+        {o.internal_status === "BOUGHT" && !o.paid && (
+          <button
+            className="secondary"
+            onClick={() => open("payout", { account_id: o.account_id })}
+          >
+            Деньги получены
+          </button>
+        )}
+        {o.internal_status === "RETURNED" && o.paid && (
+          <button className="secondary" onClick={() => open("refund", o)}>
+            Возврат денег
+          </button>
+        )}
+        <button className="secondary" onClick={() => open("fee", o)}>
+          Расход площадки
+        </button>
+        <button className="secondary" onClick={() => go("order-history", o.id)}>
+          История и FIFO
+        </button>
+      </div>
+    </>
+  );
+}
+export function Finances({ data, open, go, act, reload }: ViewProps) {
+  const [tab, setTab] = useState("economy");
+  const [fileError,setFileError]=useState("");
+  async function attach(id:number,file?:File){ if(!file)return; setFileError(""); const fd=new FormData(); fd.append("file",file); try { await api(`/expenses/${id}/document`,{method:"POST",body:fd}); await reload?.(); } catch(error) {setFileError((error as Error).message);} }
+  const r = data.report,
+    t = r.total;
+  return (
+    <>
+      <Heading title="Финансы" sub="Экономика и деньги — отдельно" />
+      {fileError && <p className="error">{fileError}</p>}
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        options={[
+          { id: "economy", label: "Экономика" },
+          { id: "expenses", label: "Расходы" },
+          { id: "cash", label: "Движение средств" },
+        ]}
+      />
+      {tab === "economy" && (
+        <>
+          <Card className="profit-card">
+            <Metric
+              label="Чистая прибыль бизнеса"
+              value={<Money value={t.net_profit} />}
+              sub={
+                t.preliminary
+                  ? "Часть данных предварительная"
+                  : "По текущим данным"
+              }
+            />
+          </Card>
+          <Card>
+            {[
+              ["Оборот выкупов", "revenue"],
+              ["Себестоимость FIFO", "cost"],
+              ["Расходы площадок", "fees"],
+              ["Расчетный налог", "tax"],
+              ["Относимые расходы", "expenses"],
+              ["Общие / нераспределенные расходы", "general_expenses"],
+              ["Брак, потери и недостачи", "losses"],
+            ].map(([label, key]) => (
+              <div className="detail-line" key={key}>
+                <span>{label}</span>
+                <b>{rub(t[key])}</b>
+              </div>
+            ))}
+          </Card>
+          {[
+            ["По товарам", "product_id"],
+            ["По площадкам", "marketplace"],
+            ["По аккаунтам", "account_id"],
+          ].map(([label, key]) => (
+            <Card key={key}>
+              <details>
+                <summary>{label}</summary>
+                {Object.entries(r.groups[key]).map(([id, x]) => (
+                  <div className="economy-group" key={id}>
+                    <h3>
+                      {key === "product_id"
+                        ? data.products.find((p) => p.id === Number(id))?.name
+                        : key === "account_id"
+                          ? data.accounts.find((a) => a.id === Number(id))?.name
+                          : (
+                              {
+                                ozon: "Ozon",
+                                yandex: "Яндекс",
+                                avito: "Авито",
+                              } as Row
+                            )[id]}
+                    </h3>
+                    <Economy x={x as Row} />
+                  </div>
+                ))}
+              </details>
+            </Card>
+          ))}
+          <Card>
+            <LinkRow onClick={() => go("shipments")}>По поставкам</LinkRow>
+          </Card>
+        </>
+      )}
+      {tab === "expenses" && (
+        <>
+          <button className="primary full" onClick={() => open("expense")}>
+            <Plus size={16} />
+            Добавить расход
+          </button>
+          <Card>
+            {data.expenses
+              .filter(
+                (e) =>
+                  new Date(e.date) >= new Date(r.period.from) &&
+                  new Date(e.date) < new Date(r.period.to),
+              )
+              .map((e) => (
+                <div className="expense-row" key={e.id}>
+                  <div className="detail-line">
+                    <span>
+                      {e.category}
+                      <small>
+                        {date(e.date)}
+                        {e.voided ? " · Сторнирован" : ""}
+                      </small>
+                      <small>{e.comment}</small>
+                    </span>
+                    <b>{rub(e.amount_minor)}</b>
+                  </div>
+                  {e.documents.map((d: Row) => (
+                    <button
+                      className="text-button"
+                      key={d.id}
+                      onClick={() =>
+                        downloadDocument(d.id,d.filename).catch((x) => alert(x.message))
+                      }
+                    >
+                      <Download size={14} />
+                      {d.filename}
+                    </button>
+                  ))}
+                  <label className="text-button">Прикрепить чек<input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" onChange={ev=>attach(e.id,ev.target.files?.[0])} style={{maxWidth:170,fontSize:11,marginLeft:8}}/></label>
+                  {!e.voided && (
+                    <button
+                      className="text-button muted"
+                      onClick={() =>
+                        act(
+                          "expense.void",
+                          { id: e.id },
+                          "Сторнировать ошибочный расход? В журнале останутся исходная и обратная операции.",
+                        )
+                      }
+                    >
+                      Сторнировать
+                    </button>
+                  )}
+                </div>
+              ))}
+            {!data.expenses.length && <Empty text="Расходов пока нет." />}
+          </Card>
+        </>
+      )}
+      {tab === "cash" && (
+        <>
+          <Card>
+            <div className="two">
+              <Metric label="Поступило" value={rub(r.cash_totals.in)} />
+              <Metric label="Ушло" value={rub(r.cash_totals.out)} />
+            </div>
+            <div className="flow-total">
+              <Metric
+                label="Денежный поток"
+                value={<Money value={r.cash_totals.flow} />}
+              />
+            </div>
+          </Card>
+          <button className="primary full" onClick={() => open("payout")}>
+            Отметить получение выплаты
+          </button>
+          <Card>
+            {[...r.cash]
+              .sort((a, b) => b.date.localeCompare(a.date))
+              .map((c: Row) => (
+                <div className="detail-line" key={c.id}>
+                  <span>
+                    {c.label}
+                    <small>{date(c.date)}</small>
+                  </span>
+                  <b>
+                    <Money value={c.amount_minor} />
+                  </b>
+                </div>
+              ))}
+            {!r.cash.length && (
+              <Empty text="Движений за выбранный период нет." />
+            )}
+          </Card>
+        </>
+      )}
+    </>
+  );
+}
+export function SettingsView({ data, open, go }: ViewProps) {
+  return (
+    <>
+      <Heading title="Настройки" sub={"Вы вошли как " + data.user.name} />
+      <Card>
+        <h2>Интеграции</h2>
+        {["Ozon", "Яндекс Маркет"].map((x) => (
+          <div className="detail-line" key={x}>
+            <b>{x}</b>
+            <span className="tag">Не подключено</span>
+          </div>
+        ))}
+        <p className="muted">
+          Синхронизация заказов и финансов подготовлена отдельными адаптерами.
+          Реальные API пока не подключаются.
+        </p>
+        {data.mock_enabled && (
+          <button className="secondary full" onClick={() => open("mock")}>
+            Создать тестовый заказ
+          </button>
+        )}
+      </Card>
+      <Card>
+        <h2>Пользователи</h2>
+        {data.users.map((u) => (
+          <button
+            className="link-row"
+            key={u.id}
+            onClick={() => data.user.role === "admin" && open("user", u)}
+          >
+            <span className="avatar">{u.name[0]}</span>
+            <span>
+              <b>{u.name}</b>
+              <small>
+                {u.role === "admin" ? "Администратор" : "Пользователь"}
+                {u.active ? "" : " · отключен"}
+              </small>
+            </span>
+            {data.user.role === "admin" && <ChevronRight size={18} />}
+          </button>
+        ))}
+        {data.user.role === "admin" && (
+          <button className="text-button" onClick={() => open("user")}>
+            Добавить пользователя
+          </button>
+        )}
+      </Card>
+      <Card>
+        {data.user.role === "admin" && (
+          <LinkRow
+            icon={<Settings size={18} />}
+            onClick={() => open("settings")}
+          >
+            Учет и расчетный налог
+          </LinkRow>
+        )}
+        <LinkRow icon={<History size={18} />} onClick={() => go("audit")}>
+          История изменений
+        </LinkRow>
+      </Card>
+      <p className="muted center">SelCheck · учет сумочного бизнеса</p>
+    </>
+  );
+}
+export function HistoryView({
+  data,
+  id,
+  entity,
+}: {
+  data: State;
+  id: number;
+  entity: string;
+}) {
+  const [history, setHistory] = useState<Row>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api(`/history/${entity}/${id}`)
+      .then(setHistory)
+      .catch((e) => setError(e.message));
+  }, [entity, id]);
+  return (
+    <>
+      <Heading
+        title={entity === "products" ? "Движения товара" : "История изменений"}
+      />
+      {error && <p className="error">{error}</p>}
+      {history?.movements && (
+        <Card>
+          {history.movements.map((m: Row) => (
+            <div className="detail-line" key={m.id}>
+              <span>
+                {locations[m.location] || m.location}
+                <small>
+                  {m.reason} · {date(m.created_at)}
+                </small>
+                <small>{m.comment}</small>
+              </span>
+              <b className={m.quantity < 0 ? "negative" : "positive"}>
+                {m.quantity > 0 ? "+" : ""}
+                {m.quantity}
+              </b>
+            </div>
+          ))}
+        </Card>
+      )}
+      {history?.allocations?.length > 0 && (
+        <Card>
+          <h2>FIFO</h2>
+          {history?.allocations.map((a: Row) => (
+            <div className="detail-line" key={a.id}>
+              <span>Партия #{a.batch_id}</span>
+              <b>{a.quantity} шт.</b>
+            </div>
+          ))}
+        </Card>
+      )}
+      {history?.audit.map((a: Row) => (
+        <Card key={a.id}>
+          <b>
+            {data.users.find((u) => u.id === a.actor_id)?.name} · {a.action}
+          </b>
+          <p className="muted">
+            {date(a.created_at)} · {a.entity} #{a.entity_id}
+          </p>
+          <details>
+            <summary>Изменения</summary>
+            <pre>
+              {JSON.stringify({ было: a.before, стало: a.after }, null, 2)}
+            </pre>
+          </details>
+        </Card>
+      ))}
+      {!history && !error && <p className="muted">Загружаю историю…</p>}
+    </>
+  );
+}
