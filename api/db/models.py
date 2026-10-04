@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
     Column,
+    Index,
     Integer,
     BigInteger,
     String,
@@ -289,3 +290,12 @@ class Command(Base):
     actor_id = Column(ForeignKey("users.id"), nullable=False)
     request_hash = Column(String, nullable=False)
     result = Column(JSON, nullable=False)
+
+
+# Keep metadata aligned with indexes introduced by migration f902ce58a712.
+Index("ix_movement_product_location_batch", Movement.product_id, Movement.location, Movement.batch_id)
+Index("ix_order_date", Order.ordered_at)
+Index("ix_order_state", Order.internal_status)
+Index("ix_item_order", OrderItem.order_id)
+Index("ix_batch_fifo", Batch.product_id, Batch.received_at, Batch.id)
+Index("ix_audit_entity", Audit.entity, Audit.entity_id, Audit.created_at)
