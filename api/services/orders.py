@@ -122,9 +122,10 @@ def buy(db, user, p):
             )
     o.actual_minor = amount
     o.bought_at = date
-    o.tax_base_minor = (
-        money(p["tax_base"]) if p.get("tax_base") not in (None, "") else None
-    )
+    if "tax_base" in p:
+        o.tax_base_minor = (
+            money(p["tax_base"]) if p["tax_base"] not in (None, "") else None
+        )
     o.finance_final = bool(
         p.get("finance_final", get(db, Account, o.account_id).marketplace == "avito")
     )

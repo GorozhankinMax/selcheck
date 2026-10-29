@@ -45,6 +45,15 @@ export async function login() {
   tg?.expand();
   tg?.setHeaderColor?.("#101418");
   tg?.setBackgroundColor?.("#101418");
+  if (token) {
+    const response = await fetch("/api/auth/session", {
+      headers: { Authorization: "Bearer " + token },
+    });
+    if (response.ok) return;
+    if (response.status !== 401) throw new Error("Не удалось проверить сессию. Повторите попытку");
+    token = "";
+    sessionStorage.removeItem("selcheck-session");
+  }
   if (tg?.initData) {
     const x = await api("/auth/telegram", {
       method: "POST",

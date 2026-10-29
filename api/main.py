@@ -54,6 +54,12 @@ def health():
     return {"status": "ok", "service": "SelCheck"}
 
 
+@app.get("/api/auth/session")
+def session_identity(request: Request):
+    with Session() as db:
+        return {"user": serialize(auth.current(request, db))}
+
+
 @app.post("/api/auth/telegram")
 def telegram(body: Login):
     if not os.getenv("BOT_TOKEN"):

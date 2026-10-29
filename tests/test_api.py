@@ -171,3 +171,13 @@ def test_ui_lifecycle_http(setup):
         state["report"]["total"]["revenue"] == 0
         and state["products"][0]["stock"]["DEFECTIVE"] == 1
     )
+
+
+def test_session_validation(setup):
+    client, h, _, sessions = setup
+    assert client.get('/api/auth/session', headers=h).status_code == 200
+    assert client.get('/api/auth/session').status_code == 401
+    with sessions.begin() as db:
+        user = db.query(User).filter_by(telegram_id=77).one()
+        user.active = False
+    assert client.get('/api/auth/session', headers=h).status_code == 401

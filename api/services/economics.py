@@ -30,6 +30,31 @@ def calculate(db):
         alloc[a.order_item_id].append(a)
     for f in rows(db, FinancialTransaction):
         fees[f.order_id] += f.amount_minor
+    # Allocate each batch budget across successful sales, losses and remaining units.
+    # Stable IDs break equal-remainder ties; returned sales release their cost share.
+    bought_ids = {o.id for o in orders if o.internal_status == "BOUGHT"}
+    item_orders = {i.id: i.order_id for group in items.values() for i in group}
+    loss_movements = [m for m in rows(db, Movement) if (
+        m.location == "OWN_WAREHOUSE" and m.reason in
+        ["DEFECT", "LOSS", "PERSONAL", "OTHER", "INVENTORY_LOSS", "SHORTAGE"]
+    ) or (m.location == "LOSS_LEDGER" and m.reason == "RETURN_DEFECT")]
+    buckets = defaultdict(list)
+    for group in alloc.values():
+        for a in group:
+            if item_orders[a.order_item_id] in bought_ids:
+                buckets[a.batch_id].append((("sale", a.id), a.quantity))
+    for m in loss_movements:
+        buckets[m.batch_id].append((("loss", m.id), abs(m.quantity)))
+    costs = {}
+    for bid, parts in buckets.items():
+        parts.sort(key=lambda part: part[0])
+        batch = batches[bid]
+        remaining = batch.quantity - sum(q for _, q in parts)
+        if remaining < 0:
+            fail("Списания превышают количество партии")
+        weights = [q for _, q in parts] + [remaining]
+        for (key, _), amount in zip(parts, split(batch.total_cost_minor, weights)):
+            costs[key] = amount
     entries = []
     for o in orders:
         oi = items[o.id]
@@ -52,19 +77,7 @@ def calculate(db):
             else [0] * len(oi)
         )
         for ix, i in enumerate(oi):
-            cost = (
-                sum(
-                    (
-                        Decimal(batches[a.batch_id].total_cost_minor)
-                        * a.quantity
-                        / batches[a.batch_id].quantity
-                        for a in alloc[i.id]
-                    ),
-                    Decimal(0),
-                )
-                if bought
-                else Decimal(0)
-            )
+            cost = sum(costs.get(("sale", a.id), 0) for a in alloc[i.id])
             entries.append(
                 {
                     "order_id": o.id,
@@ -86,6 +99,7 @@ def calculate(db):
                     "preliminary": not o.finance_final
                     or any(batches[a.batch_id].preliminary for a in alloc[i.id]),
                     "allocations": alloc[i.id],
+                    "allocation_costs": {a.id: costs.get(("sale", a.id), 0) for a in alloc[i.id]},
                 }
             )
     # Allocations are computed from source facts, never stored stale. Remainders use largest remainder.
@@ -103,7 +117,7 @@ def calculate(db):
             unapplied.append(e)
             continue
         start = (
-            stamp(e.period_start or e.date).replace(
+            stamp(e.date).astimezone(ZoneInfo(cfg.get("timezone", "Europe/Moscow"))).replace(
                 day=1, hour=0, minute=0, second=0, microsecond=0
             )
             if not e.period_start
@@ -153,24 +167,11 @@ def calculate(db):
                 x["promotion"] += portion
     for x in entries:
         x["profit"] = x["revenue"] - x["cost"] - x["fees"] - x["tax"] - x["expenses"]
-    losses = []
-    for m in rows(db, Movement):
-        if (
-            m.location == "OWN_WAREHOUSE"
-            and m.reason
-            in ["DEFECT", "LOSS", "PERSONAL", "OTHER", "INVENTORY_LOSS", "SHORTAGE"]
-        ) or (m.location == "LOSS_LEDGER" and m.reason == "RETURN_DEFECT"):
-            b = batches[m.batch_id]
-            losses.append(
-                {
-                    "product_id": m.product_id,
-                    "batch_id": b.id,
-                    "date": m.created_at,
-                    "amount": rounded(
-                        Decimal(b.total_cost_minor) * abs(m.quantity) / b.quantity
-                    ),
-                }
-            )
+    losses = [
+        {"product_id": m.product_id, "batch_id": m.batch_id,
+         "date": m.created_at, "amount": costs[("loss", m.id)]}
+        for m in loss_movements
+    ]
     return entries, unapplied, losses, batches
 
 
@@ -366,15 +367,7 @@ def shipment_economics(db, sid, calculated=None):
                         )
                     ]
                 )
-                out["profit"] += noncost[aa.index(a)] - (
-                    rounded(
-                        Decimal(bs[a.batch_id].total_cost_minor)
-                        * a.quantity
-                        / bs[a.batch_id].quantity
-                    )
-                    if x["bought_units"]
-                    else 0
-                )
+                out["profit"] += noncost[aa.index(a)] - x["allocation_costs"][a.id]
     out["profit"] -= sum(x["amount"] for x in losses if x["batch_id"] in bs)
     out["remaining"] = sum(
         balance(db, b.product_id, "OWN_WAREHOUSE", b.id)

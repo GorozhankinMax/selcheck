@@ -131,6 +131,8 @@ def refund_cash(db, user, p):
     o = get(db, Order, p["id"])
     if o.internal_status != "RETURNED":
         fail("Заказ не возвращен")
+    if not rows(db, PayoutOrder, order_id=o.id):
+        fail("По заказу еще не получена выплата")
     amount = money(p["amount"])
     already = -sum(x.amount_minor for x in rows(db, Cash, order_id=o.id))
     if amount <= 0 or amount + already > (o.actual_minor or 0):

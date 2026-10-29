@@ -400,3 +400,73 @@ def test_promotion_redistributes_after_return(db):
     entries = economics.calculate(db)[0]
     assert next(x for x in entries if x["order_id"] == a)["promotion"] == 0
     assert next(x for x in entries if x["order_id"] == b)["promotion"] == 50000
+
+
+def test_expense_month_uses_business_timezone(db):
+    purchase(db)
+    oid = order(db)
+    bought(db, oid)
+    get(db, Order, oid).ordered_at = stamp('2026-04-15T12:00:00Z')
+    finance.expense(db, actor(db), {'amount': '100', 'category': 'Упаковка',
+        'marketplace': 'avito', 'date': '2026-03-31T21:30:00Z'})
+    db.flush()
+    entries, unapplied, _, _ = economics.calculate(db)
+    assert entries[0]['expenses'] == 10000
+    assert not unapplied
+
+
+def test_refund_requires_payout_and_limits_total(db):
+    purchase(db)
+    oid = order(db)
+    bought(db, oid)
+    orders.return_order(db, actor(db), {'id': oid, 'destination': 'OWN_WAREHOUSE'})
+    with pytest.raises(ValueError, match='выплата'):
+        finance.refund_cash(db, actor(db), {'id': oid, 'amount': '997'})
+    assert not rows(db, Cash, order_id=oid)
+
+    paid = order(db)
+    bought(db, paid)
+    finance.payout(db, actor(db), {'ids': [paid], 'amount': '997'})
+    orders.return_order(db, actor(db), {'id': paid, 'destination': 'OWN_WAREHOUSE'})
+    finance.refund_cash(db, actor(db), {'id': paid, 'amount': '500'})
+    finance.refund_cash(db, actor(db), {'id': paid, 'amount': '497'})
+    with pytest.raises(ValueError):
+        finance.refund_cash(db, actor(db), {'id': paid, 'amount': '0.01'})
+
+
+def test_batch_cost_conserved_after_return_resale_and_late_delivery(db):
+    sid = purchase(db, 3, '1')
+    ids = [order(db) for _ in range(3)]
+    for oid in ids:
+        bought(db, oid, '2')
+    shipments.costs(db, actor(db), {'id': sid, 'delivery': '0.01'})
+    db.flush()
+    def check():
+        calculated = economics.calculate(db)
+        assert sum(e['cost'] for e in calculated[0]) == 301
+        assert economics.shipment_economics(db, sid, calculated)['profit'] == sum(e['profit'] for e in calculated[0])
+    check()
+    orders.return_order(db, actor(db), {'id': ids[0], 'destination': 'OWN_WAREHOUSE'})
+    bought(db, order(db), '2')
+    check()
+
+
+def test_batch_budget_shared_by_sales_and_losses(db):
+    sid = purchase(db, 3, '1')
+    shipments.costs(db, actor(db), {'id': sid, 'delivery': '0.01'})
+    bought(db, order(db, q=2), '4')
+    inventory.writeoff(db, actor(db), {'product_id': 1, 'quantity': 1, 'reason': 'DEFECT'})
+    db.flush()
+    entries, _, losses, _ = economics.calculate(db)
+    assert sum(e['cost'] for e in entries) + sum(l['amount'] for l in losses) == 301
+
+
+def test_buy_preserves_omitted_tax_base_and_allows_explicit_clear(db):
+    purchase(db)
+    oid = order(db)
+    orders.ship(db, actor(db), {'ids': [oid]})
+    orders.buy(db, actor(db), {'id': oid, 'actual': '997', 'tax_base': '1100'})
+    orders.buy(db, actor(db), {'id': oid, 'actual': '998'})
+    assert get(db, Order, oid).tax_base_minor == 110000
+    orders.buy(db, actor(db), {'id': oid, 'actual': '998', 'tax_base': ''})
+    assert get(db, Order, oid).tax_base_minor is None

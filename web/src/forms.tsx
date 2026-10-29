@@ -60,6 +60,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
     ...(kind === "buy"
       ? {
           actual: String((item.actual_minor ?? item.original_minor ?? 0) / 100),
+          tax_base: item.tax_base_minor == null ? "" : String(item.tax_base_minor / 100),
         }
       : {}),
     ...(kind === "costs"
