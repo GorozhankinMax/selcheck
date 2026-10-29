@@ -1232,7 +1232,10 @@ export function SettingsView({ data, open, go }: ViewProps) {
           История изменений
         </LinkRow>
       </Card>
-      <p className="muted center">SelCheck · учет сумочного бизнеса</p>
+      <p className="muted center">
+        SelCheck · {__APP_VERSION__}<br />
+        <small>Сборка {__BUILD_ID__}</small>
+      </p>
     </>
   );
 }

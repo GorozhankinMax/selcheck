@@ -358,6 +358,10 @@ STATIC = Path(__file__).resolve().parent.parent / "web" / "dist"
 if STATIC.exists():
     app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
 
+    @app.get("/version.json", include_in_schema=False)
+    def release_version():
+        return FileResponse(STATIC / "version.json", headers={"Cache-Control": "no-store"})
+
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html")
