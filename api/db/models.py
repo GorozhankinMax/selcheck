@@ -63,6 +63,7 @@ class Supplier(Row, Base):
 
 class Shipment(Row, Base):
     __tablename__ = "shipments"
+    purchase_terms = Column(JSON)
     number = Column(String(100), unique=True, nullable=False)
     supplier_id = Column(ForeignKey("suppliers.id"), nullable=False)
     ordered_at = Column(DateTime(timezone=True), nullable=False)
@@ -75,6 +76,7 @@ class Shipment(Row, Base):
 
 class ShipmentItem(Row, Base):
     __tablename__ = "shipment_items"
+    unit_cny_minor = Column(BigInteger)
     shipment_id = Column(ForeignKey("shipments.id"), nullable=False)
     product_id = Column(ForeignKey("products.id"), nullable=False)
     quantity = Column(Integer, nullable=False)

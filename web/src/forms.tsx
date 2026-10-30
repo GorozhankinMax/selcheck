@@ -1,8 +1,8 @@
 import type { Attachment } from "./api";
 import { FilePicker } from "./shipment-documents";
-import { useState, FormEvent } from "react";
+import { useState, useEffect, FormEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { State, Row, today, iso, rub } from "./api";
+import { State, Row, today, iso, rub, api } from "./api";
 
 type Props = {
   kind: string;
@@ -33,6 +33,11 @@ export const titles: Row = {
 export function Forms({ kind, item = {}, data, save, busy }: Props) {
   const [v, setV] = useState<Row>(() => ({
     date: today(),
+    currency: kind === "shipment" || item.purchase_terms ? "CNY" : "RUB",
+    cargo_percent: item.purchase_terms?.cargo_percent ?? "0",
+    transfer_percent: item.purchase_terms?.transfer_percent ?? "0",
+    cny_rate: item.purchase_terms?.cny_rate ?? "",
+    actual_paid: item.purchase_terms ? String(item.purchase_terms.actual_minor / 100) : "",
     quantity: 1,
     weight_g: 0,
     length_mm: 0,
@@ -82,7 +87,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
     ...(kind === "settings" ? data.settings : {}),
   }));
   const [lines, setLines] = useState<Row[]>(() =>
-    kind === "shipment_edit" ? item.items.map((i: Row) => ({...i, unit_cost: String(i.purchase_minor / i.quantity / 100)})) : kind === "inventory"
+    kind === "shipment_edit" ? item.items.map((i: Row) => ({...i, unit_cost: String(item.purchase_terms ? i.unit_cny_minor / 100 : i.purchase_minor / i.quantity / 100)})) : kind === "inventory"
       ? data.products
           .filter((p) => p.active)
           .map((p) => ({
@@ -110,6 +115,23 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
               },
             ],
   );
+  const purchaseEditable = kind === "shipment" || (kind === "shipment_edit" && item.status === "TRANSIT" && item.delivery_minor === null && !item.direct_minor);
+  const quoteBody = purchaseEditable && v.currency === "CNY" ? JSON.stringify({
+    items: lines.map(l => ({quantity: Number(l.quantity), unit_cost: l.unit_cost})),
+    cny_rate: v.cny_rate, cargo_percent: v.cargo_percent, transfer_percent: v.transfer_percent, actual_paid: v.actual_paid,
+  }) : "";
+  const [quote, setQuote] = useState<{body: string; value?: Row; error?: string}>({body: ""});
+  useEffect(() => {
+    if (!quoteBody) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      api("/shipments/quote", {method: "POST", body: quoteBody, signal: controller.signal})
+        .then(value => { if (!controller.signal.aborted) setQuote({body: quoteBody, value}); })
+        .catch(error => { if (!controller.signal.aborted) setQuote({body: quoteBody, error: error.message}); });
+    }, 350);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [quoteBody]);
+  const currentQuote = quote.body === quoteBody ? quote.value : undefined;
   const [file, setFile] = useState<File>();
   const [shipmentFiles, setShipmentFiles] = useState<Attachment[]>([]);
   const [manual, setManual] = useState(false);
@@ -191,7 +213,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
               />
             </label>
             <label>
-              {shipment ? "Закупка / шт., ₽" : "Цена / шт., ₽"}
+              {shipment ? "Закупка / шт., ¥" : "Цена / шт., ₽"}
               <input
                 required
                 type="number"
@@ -266,6 +288,24 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
       </button>
     </div>
   );
+  const purchaseFields = <>
+    <div className="form-grid">
+      {field("cargo_percent", "Комиссия карго, %", "number")}
+      {field("cny_rate", "Курс: ₽ за 1 ¥", "number")}
+    </div>
+    {field("transfer_percent", "Комиссия за перевод, %", "number", true, "Начисляется на рублевую сумму с учетом комиссии карго.")}
+    <div className="purchase-summary" aria-live="polite">
+      {currentQuote ? <>
+        <div className="detail-line"><span>Товары</span><b>{(currentQuote.goods_cny_minor / 100).toLocaleString("ru-RU")} ¥</b></div>
+        <div className="detail-line"><span>Комиссия карго</span><b>{(currentQuote.cargo_cny_minor / 100).toLocaleString("ru-RU")} ¥</b></div>
+        <div className="detail-line"><span>По курсу, с карго</span><b>{rub(currentQuote.converted_minor)}</b></div>
+        <div className="detail-line"><span>За перевод</span><b>{rub(currentQuote.transfer_minor)}</b></div>
+        <div className="detail-line"><span>Итого по расчету</span><b>{rub(currentQuote.expected_minor)}</b></div>
+      </> : <p className="muted">{quote.body === quoteBody && quote.error ? quote.error : "Заполните цены и курс для расчета."}</p>}
+    </div>
+    {field("actual_paid", "Фактически оплачено, ₽", "number", true, "Общая оплата за товары с обеими комиссиями, без доставки. Именно эта сумма попадет в расходы и себестоимость.")}
+    {currentQuote?.difference_minor != null && currentQuote.difference_minor !== 0 && <p className="notice">Отличие от расчета: {rub(currentQuote.difference_minor)}. Фактическая оплата распределяется между товарами пропорционально их стоимости в юанях.</p>}
+  </>;
   async function submit(e: FormEvent) {
     e.preventDefault();
     let action = "",
@@ -291,7 +331,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
       case "shipment_edit":
         action = "shipment.update";
         payload = { id: item.id, edit_token: item.edit_token, number: v.number, supplier: v.supplier, date: v.date === new Date(new Date(item.ordered_at).getTime() - new Date(item.ordered_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16) ? item.ordered_at : iso(v.date), comment: v.comment,
-          ...(item.status === "TRANSIT" && item.delivery_minor === null && !item.direct_minor ? {items: lines.map(l => ({id: l.id, quantity: Number(l.quantity), unit_cost: l.unit_cost}))} : {}) };
+          ...(item.status === "TRANSIT" && item.delivery_minor === null && !item.direct_minor ? {currency: v.currency, cny_rate: v.cny_rate, cargo_percent: v.cargo_percent, transfer_percent: v.transfer_percent, actual_paid: v.actual_paid, items: lines.map(l => ({id: l.id, quantity: Number(l.quantity), unit_cost: l.unit_cost}))} : {}) };
         break;
       case "shipment":
         action = "shipment.create";
@@ -481,13 +521,18 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
           {field("supplier", "Поставщик")}
           {field("date", "Дата оплаты товара", "datetime-local")}
           {item.status === "TRANSIT" && item.delivery_minor === null && !item.direct_minor ? <>
+            {v.currency !== "CNY" && <div className="notice"><p>Эта поставка записана в рублях. Для расчета с комиссиями внесите цены в юанях заново.</p><button type="button" className="secondary" onClick={() => {
+              setV({...v, currency: "CNY", actual_paid: String(item.items.reduce((sum: number, i: Row) => sum + i.purchase_minor, 0) / 100)});
+              setLines(lines.map(l => ({...l, unit_cost: ""})));
+            }}>Внести расчет в юанях</button></div>}
             {lines.map((l, i) => <div className="line-block" key={l.id}>
               <b>{pName(l.product_id)}</b>
               <div className="form-grid">
                 <label>Количество<input type="number" min="1" step="1" required value={l.quantity} onChange={e => updateLine(i, "quantity", e.target.value)} /></label>
-                <label>Закупка / шт., ₽<input type="number" min="0" step="0.01" required value={l.unit_cost} onChange={e => updateLine(i, "unit_cost", e.target.value)} /></label>
+                <label>Закупка / шт., {v.currency === "CNY" ? "¥" : "₽"}<input type="number" min="0" step="0.01" required value={l.unit_cost} onChange={e => updateLine(i, "unit_cost", e.target.value)} /></label>
               </div>
             </div>)}
+            {v.currency === "CNY" && purchaseFields}
             <p className="notice">Исправление количества обновит товар в пути. Сумма и дата закупки будут скорректированы в денежном журнале с сохранением прежних записей. Указывайте фактически оплаченную закупку.</p>
           </> : <p className="notice">После приемки или распределения доставки здесь доступны только реквизиты. Остатки исправляются инвентаризацией, доставка — отдельной операцией.</p>}
           {field("comment", "Комментарий", "text", false)}
@@ -500,6 +545,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
           <FilePicker files={shipmentFiles} onChange={setShipmentFiles} disabled={busy} />
           {field("date", "Дата оплаты товара", "datetime-local")}
           {lineEditor(true)}
+          {purchaseFields}
           <p className="notice">
             Оплата товара будет записана в движение средств. Доставку можно
             добавить после приемки.

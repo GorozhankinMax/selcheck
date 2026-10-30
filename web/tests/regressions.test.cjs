@@ -53,3 +53,17 @@ test('buy form restores confirmed tax base including zero', () => {
     assert.match(html, new RegExp('Подтвержденная налоговая база, ₽<input[^>]*value="' + value + '"'));
   }
 });
+
+test('new shipment uses CNY and requires separate actual RUB payment', () => {
+  const { Forms } = load('src/forms.tsx', {}, id => id === './api' ? {
+    today: () => '2026-10-30T12:00', rub: String,
+  } : id === './shipment-documents' ? { FilePicker: () => null } : require(id));
+  const html = renderToStaticMarkup(React.createElement(Forms, {
+    kind: 'shipment', busy: false, save: async () => {},
+    data: { accounts: [], products: [], orders: [] },
+  }));
+  assert.match(html, /Закупка \/ шт., ¥/);
+  assert.match(html, /Фактически оплачено, ₽<input required=""[^>]*value=""/);
+  assert.match(html, /Комиссия карго, %/);
+  assert.match(html, /Комиссия за перевод, %/);
+});

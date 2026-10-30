@@ -256,3 +256,22 @@ def test_shipment_document_titles(setup, monkeypatch):
     assert cmd(client, {}, 'shipment.document.rename', {'id': did, 'title': 'Unauthorized'}).status_code == 401
     state = client.get('/api/state', headers=h).json()
     assert state['shipments'][0]['documents'][0]['title'] == 'Накладная'
+
+
+def test_cny_quote_and_idempotent_purchase(setup):
+    from test_purchase import payload
+    client, headers, _, sessions = setup
+    p = payload()
+    assert client.post("/api/shipments/quote", json=p).status_code == 401
+    quoted = client.post("/api/shipments/quote", json=p, headers=headers)
+    assert quoted.status_code == 200
+    assert quoted.json()["expected_minor"] == 4731563
+    key = str(uuid.uuid4())
+    first = cmd(client, headers, "shipment.create", p, key)
+    assert first.status_code == 200, first.text
+    assert cmd(client, headers, "shipment.create", p, key).json() == first.json()
+    state = client.get("/api/state", headers=headers).json()
+    shipment = next(s for s in state["shipments"] if s["id"] == first.json()["id"])
+    assert shipment["purchase_terms"]["actual_minor"] == 4732000
+    assert shipment["items"][0]["unit_cny_minor"] == 3500
+    assert shipment["items"][0]["purchase_minor"] == 4732000

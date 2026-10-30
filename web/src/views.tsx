@@ -818,7 +818,8 @@ export function ShipmentDetail({ data, id, open, reload }: ViewProps) {
             <span>
               {data.products.find((p) => p.id === i.product_id)?.name}
               <small>
-                {i.quantity} заказано{" "}
+                {i.unit_cny_minor != null && `${(i.unit_cny_minor / 100).toLocaleString("ru-RU")} ¥ / шт. · `}
+                  {i.quantity} заказано{" "}
                 {i.received !== null ? `· ${i.received} принято` : ""}
               </small>
             </span>
@@ -850,6 +851,16 @@ export function ShipmentDetail({ data, id, open, reload }: ViewProps) {
           Внести доставку
         </button>
       </div>
+      {s.purchase_terms && <Card>
+        <h3>Оплата закупки</h3>
+        <div className="detail-line"><span>Товары в юанях</span><b>{(s.purchase_terms.goods_cny_minor / 100).toLocaleString("ru-RU")} ¥</b></div>
+        <div className="detail-line"><span>Карго, {s.purchase_terms.cargo_percent}%</span><b>{(s.purchase_terms.cargo_cny_minor / 100).toLocaleString("ru-RU")} ¥</b></div>
+        <div className="detail-line"><span>Курс</span><b>{s.purchase_terms.cny_rate} ₽ / ¥</b></div>
+        <div className="detail-line"><span>За перевод, {s.purchase_terms.transfer_percent}%</span><b>{rub(s.purchase_terms.transfer_minor)}</b></div>
+        <div className="detail-line"><span>По расчету</span><b>{rub(s.purchase_terms.expected_minor)}</b></div>
+        <div className="detail-line"><span>Фактически оплачено</span><b>{rub(s.purchase_terms.actual_minor)}</b></div>
+        {!!s.purchase_terms.difference_minor && <p className="muted">Отличие от расчета: {rub(s.purchase_terms.difference_minor)}</p>}
+      </Card>}
       <ShipmentDocuments key={s.id} shipment={s} reload={reload} />
       <h2>Экономика партии</h2>
       <Card>

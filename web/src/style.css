@@ -1410,3 +1410,5 @@ input::-webkit-datetime-edit { min-width: 0; padding: 0; }
 .document-preview-body iframe { width: 100%; flex: 1; border: 0; background: white; }
 .document-preview-body p { font-size: 12px; padding: 8px; }
 @media (max-width: 360px) { .document-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.purchase-summary { min-width: 0; }

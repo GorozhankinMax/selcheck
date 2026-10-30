@@ -121,6 +121,17 @@ def command(body: Action, request: Request):
         )
 
 
+@app.post("/api/shipments/quote")
+def purchase_quote(body: dict, request: Request):
+    from api.services.purchase import quote
+    with Session() as db:
+        auth.current(request, db)
+    try:
+        return quote(body)
+    except (ValueError, KeyError, TypeError, ArithmeticError) as e:
+        raise HTTPException(422, str(e) if isinstance(e, ValueError) else "Проверьте заполнение расчета")
+
+
 @app.get("/api/state")
 def state(
     request: Request,
