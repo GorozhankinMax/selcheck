@@ -1,3 +1,4 @@
+import type { Attachment } from "./api";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -78,7 +79,7 @@ function App() {
     setError("");
     setModal({ kind, item });
   }
-  async function save(action: string, payload: Row, file?: File | File[]) {
+  async function save(action: string, payload: Row, file?: File | Attachment[]) {
     if (busy) return;
     setBusy(true);
     setError("");
@@ -88,12 +89,14 @@ function App() {
       const failed: string[] = [];
       for (const attachment of (Array.isArray(file) ? file : file ? [file] : [])) {
         const fd = new FormData();
-        fd.append("file", attachment);
+        const selected = attachment instanceof File ? { file: attachment, title: "" } : attachment;
+        fd.append("file", selected.file);
+        fd.append("title", selected.title);
         try {
           const collection = action === "shipment.create" ? "shipments" : "expenses";
           await api(`/${collection}/${result.id}/document`, { method: "POST", body: fd });
         } catch (e) {
-          failed.push(attachment.name + ": " + (e as Error).message);
+          failed.push(selected.file.name + ": " + (e as Error).message);
         }
       }
       if (failed.length) setError("Запись сохранена. Не удалось прикрепить: " + failed.join("; ") + ". Добавьте документы в карточке записи.");

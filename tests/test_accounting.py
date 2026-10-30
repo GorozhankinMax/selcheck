@@ -470,3 +470,51 @@ def test_buy_preserves_omitted_tax_base_and_allows_explicit_clear(db):
     assert get(db, Order, oid).tax_base_minor == 110000
     orders.buy(db, actor(db), {'id': oid, 'actual': '998', 'tax_base': ''})
     assert get(db, Order, oid).tax_base_minor is None
+
+
+def test_edit_transit_shipment_preserves_ledger(db):
+    sid = purchase(db, 10, '100', receive=False)
+    s = get(db, Shipment, sid)
+    old_cash = rows(db, Cash)[0]
+    original_amount = old_cash.amount_minor
+    original_date = old_cash.date
+    item = rows(db, ShipmentItem, shipment_id=sid)[0]
+    p = {'id': sid, 'edit_token': shipments.edit_token(db, s), 'number': 'Updated', 'supplier': 'New supplier',
+         'date': '2026-01-15T12:00:00Z', 'comment': 'Correction', 'items': [{'id': item.id, 'quantity': 12, 'unit_cost': '110'}]}
+    shipments.update(db, actor(db), p)
+    db.flush()
+    assert inventory.stock(db, 1)['CHINA_IN_TRANSIT'] == 12
+    assert inventory.stock(db, 1)['OWN_WAREHOUSE'] == 0
+    assert sum(x.amount_minor for x in rows(db, Cash)) == -132000
+    assert old_cash.amount_minor == original_amount and old_cash.date == original_date
+    assert item.purchase_minor == 132000
+    with pytest.raises(ValueError, match='изменилась'):
+        shipments.update(db, actor(db), p)
+    p['edit_token'] = shipments.edit_token(db, s)
+    count = len(rows(db, Cash))
+    shipments.update(db, actor(db), p)
+    assert len(rows(db, Cash)) == count
+    shipments.receive(db, actor(db), {'id': sid, 'items': [{'id': item.id, 'received': 12}]})
+    assert inventory.stock(db, 1)['CHINA_IN_TRANSIT'] == 0
+    assert inventory.stock(db, 1)['OWN_WAREHOUSE'] == 12
+    assert rows(db, Batch)[0].total_cost_minor == 132000
+
+
+def test_edit_received_shipment_rejects_quantity_change(db):
+    sid = purchase(db)
+    s = get(db, Shipment, sid)
+    item = rows(db, ShipmentItem, shipment_id=sid)[0]
+    with pytest.raises(ValueError, match='до приемки'):
+        shipments.update(db, actor(db), {'id': sid, 'edit_token': shipments.edit_token(db, s), 'number': s.number,
+          'supplier': 'Китай', 'date': s.ordered_at.isoformat(), 'items': [{'id': item.id, 'quantity': 101, 'unit_cost': '100'}]})
+    assert item.quantity == 100
+
+
+def test_edit_metadata_does_not_change_cash(db):
+    sid = purchase(db)
+    s = get(db, Shipment, sid)
+    count = len(rows(db, Cash))
+    shipments.update(db, actor(db), {'id': sid, 'edit_token': shipments.edit_token(db, s), 'number': 'Correct number',
+      'supplier': 'Китай', 'date': s.ordered_at.isoformat(), 'comment': 'Updated'})
+    assert len(rows(db, Cash)) == count
+    assert s.comment == 'Updated'

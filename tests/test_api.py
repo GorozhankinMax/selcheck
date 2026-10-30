@@ -234,3 +234,25 @@ def test_document_storage_not_configured(setup, monkeypatch):
     r = client.post('/api/shipments/1/document', headers=h, files={'file': ('receipt.pdf', b'%PDF-1.4')})
     assert r.status_code == 503
     assert 'не настроено' in r.json()['detail']
+
+
+def test_shipment_document_titles(setup, monkeypatch):
+    from api import main
+    class Storage:
+        def put_object(self, **kw): pass
+    monkeypatch.setattr(main, 'storage', lambda: Storage())
+    monkeypatch.setenv('S3_BUCKET', 'test')
+    client, h, _, _ = setup
+    r = client.post('/api/shipments/1/document', headers=h,
+        data={'title': 'Чек оплаты'}, files={'file': ('receipt.pdf', b'%PDF-1.4')})
+    assert r.status_code == 200, r.text
+    assert r.json()['title'] == 'Чек оплаты'
+    did = r.json()['id']
+    renamed = cmd(client, h, 'shipment.document.rename', {'id': did, 'title': 'Накладная'})
+    assert renamed.status_code == 200
+    assert renamed.json()['title'] == 'Накладная'
+    assert renamed.json()['filename'] == 'receipt.pdf'
+    assert cmd(client, h, 'shipment.document.rename', {'id': did, 'title': ' '}).status_code == 422
+    assert cmd(client, {}, 'shipment.document.rename', {'id': did, 'title': 'Unauthorized'}).status_code == 401
+    state = client.get('/api/state', headers=h).json()
+    assert state['shipments'][0]['documents'][0]['title'] == 'Накладная'

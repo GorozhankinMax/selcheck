@@ -167,3 +167,70 @@ def costs(db, user, p):
             b.preliminary = False
     audit(db, user, "shipments", s.id, "Уточнена себестоимость", before, serialize(s))
     return {"id": s.id}
+
+
+def edit_snapshot(db, shipment):
+    return {"shipment": serialize(shipment), "items": [serialize(i) for i in sorted(rows(db, ShipmentItem, shipment_id=shipment.id), key=lambda i: i.id)]}
+
+
+def edit_token(db, shipment):
+    import hashlib, json
+    return hashlib.sha256(json.dumps(edit_snapshot(db, shipment), sort_keys=True).encode()).hexdigest()
+
+
+def update(db, user, p):
+    s = get(db, Shipment, p["id"])
+    if p.get("edit_token") != edit_token(db, s):
+        fail("Поставка изменилась. Обновите экран и откройте редактирование заново")
+    before = edit_snapshot(db, s)
+    number = p["number"].strip()
+    supplier_name = p["supplier"].strip()
+    if not number or not supplier_name:
+        fail("Укажите номер поставки и поставщика")
+    date = stamp(p["date"])
+    if s.received_at and date > stamp(s.received_at):
+        fail("Оплата товара не может быть позже приемки")
+    items = rows(db, ShipmentItem, shipment_id=s.id)
+    old_total = sum(i.purchase_minor for i in items)
+    old_date = stamp(s.ordered_at)
+    if "items" in p:
+        incoming = {integer(i["id"], 1): i for i in p["items"]}
+        if len(incoming) != len(p["items"]) or set(incoming) != {i.id for i in items}:
+            fail("Состав позиций изменился. Обновите экран")
+        for i in items:
+            value = incoming[i.id]
+            qty = integer(value["quantity"], 1)
+            purchase = money(value["unit_cost"]) * qty
+            if qty != i.quantity or purchase != i.purchase_minor:
+                if s.status != "TRANSIT" or s.delivery_minor is not None or s.direct_minor:
+                    fail("Количество и закупочную цену можно менять только до приемки и распределения доставки")
+                move(db, user, i.product_id, "CHINA_IN_TRANSIT", qty - i.quantity, "PURCHASE_CORRECTION", shipment=s.id)
+                i.quantity = qty
+                i.purchase_minor = purchase
+    suppliers = rows(db, Supplier, name=supplier_name)
+    supplier = suppliers[0] if suppliers else Supplier(name=supplier_name)
+    db.add(supplier)
+    db.flush()
+    s.number = number
+    s.supplier_id = supplier.id
+    s.ordered_at = date
+    s.comment = p.get("comment", "")
+    total = sum(i.purchase_minor for i in items)
+    if total != old_total or date != old_date:
+        # Correct the recorded purchase, preserving every original cash event.
+        db.add(Cash(amount_minor=old_total, date=old_date, label="Сторно закупки при исправлении " + number, shipment_id=s.id))
+        db.add(Cash(amount_minor=-total, date=date, label="Исправленная закупка " + number, shipment_id=s.id))
+    db.flush()
+    audit(db, user, "shipments", s.id, "Исправлена поставка", before, edit_snapshot(db, s))
+    return {"id": s.id}
+
+
+def rename_document(db, user, p):
+    doc = get(db, ShipmentDocument, p["id"])
+    title = str(p.get("title", "")).strip()
+    if not title or len(title) > 200:
+        fail("Название документа должно содержать от 1 до 200 символов")
+    before = {"title": doc.title, "document_id": doc.id}
+    doc.title = title
+    audit(db, user, "shipments", doc.shipment_id, "Переименован документ", before, {"title": title, "document_id": doc.id})
+    return serialize(doc)

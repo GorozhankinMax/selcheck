@@ -1,3 +1,4 @@
+import type { Attachment } from "./api";
 import { FilePicker } from "./shipment-documents";
 import { useState, FormEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -7,7 +8,7 @@ type Props = {
   kind: string;
   item?: Row;
   data: State;
-  save: (action: string, payload: Row, file?: File | File[]) => Promise<void>;
+  save: (action: string, payload: Row, file?: File | Attachment[]) => Promise<void>;
   busy: boolean;
 };
 export const titles: Row = {
@@ -15,6 +16,7 @@ export const titles: Row = {
   mock: "Тестовый заказ",
   product: "Товар",
   shipment: "Новая поставка",
+  shipment_edit: "Редактировать поставку",
   receive: "Приемка поставки",
   costs: "Доставка и себестоимость",
   buy: "Фактический выкуп",
@@ -73,10 +75,14 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
           direct: String((item.direct_minor || 0) / 100),
         }
       : {}),
+    ...(kind === "shipment_edit" ? {
+      supplier: data.suppliers.find(s => s.id === item.supplier_id)?.name || "",
+      date: new Date(new Date(item.ordered_at).getTime() - new Date(item.ordered_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16),
+    } : {}),
     ...(kind === "settings" ? data.settings : {}),
   }));
   const [lines, setLines] = useState<Row[]>(() =>
-    kind === "inventory"
+    kind === "shipment_edit" ? item.items.map((i: Row) => ({...i, unit_cost: String(i.purchase_minor / i.quantity / 100)})) : kind === "inventory"
       ? data.products
           .filter((p) => p.active)
           .map((p) => ({
@@ -105,7 +111,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
             ],
   );
   const [file, setFile] = useState<File>();
-  const [shipmentFiles, setShipmentFiles] = useState<File[]>([]);
+  const [shipmentFiles, setShipmentFiles] = useState<Attachment[]>([]);
   const [manual, setManual] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   const set = (k: string, x: any) => setV({ ...v, [k]: x });
@@ -281,6 +287,11 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
             quantity: Number(l.quantity),
           })),
         };
+        break;
+      case "shipment_edit":
+        action = "shipment.update";
+        payload = { id: item.id, edit_token: item.edit_token, number: v.number, supplier: v.supplier, date: v.date === new Date(new Date(item.ordered_at).getTime() - new Date(item.ordered_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16) ? item.ordered_at : iso(v.date), comment: v.comment,
+          ...(item.status === "TRANSIT" && item.delivery_minor === null && !item.direct_minor ? {items: lines.map(l => ({id: l.id, quantity: Number(l.quantity), unit_cost: l.unit_cost}))} : {}) };
         break;
       case "shipment":
         action = "shipment.create";
@@ -462,6 +473,24 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
             />
             Активный товар
           </label>
+        </>
+      )}
+      {kind === "shipment_edit" && (
+        <>
+          {field("number", "Номер поставки")}
+          {field("supplier", "Поставщик")}
+          {field("date", "Дата оплаты товара", "datetime-local")}
+          {item.status === "TRANSIT" && item.delivery_minor === null && !item.direct_minor ? <>
+            {lines.map((l, i) => <div className="line-block" key={l.id}>
+              <b>{pName(l.product_id)}</b>
+              <div className="form-grid">
+                <label>Количество<input type="number" min="1" step="1" required value={l.quantity} onChange={e => updateLine(i, "quantity", e.target.value)} /></label>
+                <label>Закупка / шт., ₽<input type="number" min="0" step="0.01" required value={l.unit_cost} onChange={e => updateLine(i, "unit_cost", e.target.value)} /></label>
+              </div>
+            </div>)}
+            <p className="notice">Исправление количества обновит товар в пути. Сумма и дата закупки будут скорректированы в денежном журнале с сохранением прежних записей. Указывайте фактически оплаченную закупку.</p>
+          </> : <p className="notice">После приемки или распределения доставки здесь доступны только реквизиты. Остатки исправляются инвентаризацией, доставка — отдельной операцией.</p>}
+          {field("comment", "Комментарий", "text", false)}
         </>
       )}
       {kind === "shipment" && (

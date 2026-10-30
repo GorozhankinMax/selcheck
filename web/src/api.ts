@@ -125,3 +125,10 @@ export const locations: Row = {
   DEFECTIVE: "Брак",
   available: "Доступно",
 };
+
+export type Attachment = { file: File; title: string };
+export async function documentBlob(id: number, signal?: AbortSignal) {
+  const response = await fetch(`/api/shipment-documents/${id}`, { headers: { Authorization: "Bearer " + token }, signal });
+  if (!response.ok) throw new Error("Не удалось загрузить документ");
+  return response.blob();
+}

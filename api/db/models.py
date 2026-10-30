@@ -266,6 +266,7 @@ class Document(Row, Base):
 
 class ShipmentDocument(Row, Base):
     __tablename__ = "shipment_documents"
+    title = Column(String(200))
     shipment_id = Column(ForeignKey("shipments.id"), nullable=False, index=True)
     key = Column(String, nullable=False, unique=True)
     filename = Column(String, nullable=False)

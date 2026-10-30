@@ -805,6 +805,7 @@ export function ShipmentDetail({ data, id, open, reload }: ViewProps) {
     <>
       <Heading
         title={"Поставка " + s.number}
+        action={<button className="secondary" onClick={() => open("shipment_edit", s)}>Изменить</button>}
         sub={
           s.status === "TRANSIT"
             ? "Товар в пути"

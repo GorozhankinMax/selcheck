@@ -1,7 +1,7 @@
 import os, json, hashlib, uuid
 from pathlib import Path
 from datetime import timedelta
-from fastapi import FastAPI, Request, HTTPException, UploadFile, File
+from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
@@ -20,6 +20,8 @@ COMMANDS = {
     "settings.save": catalog.settings,
     "user.save": catalog.user_update,
     "shipment.create": shipments.create,
+    "shipment.update": shipments.update,
+    "shipment.document.rename": shipments.rename_document,
     "shipment.receive": shipments.receive,
     "shipment.costs": shipments.costs,
     "order.create": orders.create,
@@ -201,6 +203,7 @@ def state(
                     ],
                     "economics": economics.shipment_economics(db, s.id, calculated),
                     "documents": [serialize(d) for d in rows(db, ShipmentDocument, shipment_id=s.id)],
+                    "edit_token": shipments.edit_token(db, s),
                 }
             )
         return {
@@ -287,11 +290,11 @@ async def upload(id: int, request: Request, file: UploadFile = File(...)):
 
 
 @app.post("/api/shipments/{id}/document")
-async def upload_shipment(id: int, request: Request, file: UploadFile = File(...)):
-    return await upload_document(id, request, file, Shipment, ShipmentDocument, "shipment_id", "shipments")
+async def upload_shipment(id: int, request: Request, file: UploadFile = File(...), title: str = Form("", max_length=200)):
+    return await upload_document(id, request, file, Shipment, ShipmentDocument, "shipment_id", "shipments", title)
 
 
-async def upload_document(id, request, file, parent_model, document_model, parent_key, entity):
+async def upload_document(id, request, file, parent_model, document_model, parent_key, entity, title=""):
     with Session() as db:
         auth.current(request, db)
         get(db, parent_model, id)
@@ -329,6 +332,7 @@ async def upload_document(id, request, file, parent_model, document_model, paren
             get(db, parent_model, id)
             doc = document_model(
                 **{parent_key: id},
+                **({"title": title.strip() or None} if document_model is ShipmentDocument else {}),
                 key=key,
                 filename=Path(file.filename or "document").name,
                 content_type=typ,
