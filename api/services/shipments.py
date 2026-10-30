@@ -198,9 +198,28 @@ def update(db, user, p):
     old_total = sum(i.purchase_minor for i in items)
     old_date = stamp(s.ordered_at)
     if "items" in p:
-        incoming = {integer(i["id"], 1): i for i in p["items"]}
-        if len(incoming) != len(p["items"]) or set(incoming) != {i.id for i in items}:
+        additions = [i for i in p["items"] if not i.get("id")]
+        existing = [i for i in p["items"] if i.get("id")]
+        incoming = {integer(i["id"], 1): i for i in existing}
+        if len(incoming) != len(existing) or set(incoming) != {i.id for i in items}:
             fail("Состав позиций изменился. Обновите экран")
+        added_ids = set()
+        if additions:
+            if s.status != "TRANSIT" or s.delivery_minor is not None or s.direct_minor:
+                fail("Добавлять товары можно только до приемки и распределения доставки")
+            product_ids = {i.product_id for i in items}
+            for value in additions:
+                product = get(db, Product, integer(value["product_id"], 1))
+                if product.id in product_ids:
+                    fail("Товар уже есть в поставке — измените его количество")
+                product_ids.add(product.id)
+                i = ShipmentItem(shipment_id=s.id, product_id=product.id, quantity=1, purchase_minor=0,
+                    **{k: getattr(product, k) for k in ["weight_g", "length_mm", "width_mm", "height_mm"]})
+                db.add(i)
+                db.flush()
+                added_ids.add(i.id)
+                items.append(i)
+                incoming[i.id] = value
         cny = p.get("currency") == "CNY"
         if s.purchase_terms and not cny:
             fail("Для этой поставки укажите расчет в юанях")
@@ -211,10 +230,10 @@ def update(db, user, p):
             value = incoming[i.id]
             qty = integer(value["quantity"], 1)
             purchase = terms["allocations"][index] if terms else money(value["unit_cost"]) * qty
-            if qty != i.quantity or purchase != i.purchase_minor or (terms and money(value["unit_cost"]) != i.unit_cny_minor):
+            if i.id in added_ids or qty != i.quantity or purchase != i.purchase_minor or (terms and money(value["unit_cost"]) != i.unit_cny_minor):
                 if s.status != "TRANSIT" or s.delivery_minor is not None or s.direct_minor:
                     fail("Количество и закупочную цену можно менять только до приемки и распределения доставки")
-                move(db, user, i.product_id, "CHINA_IN_TRANSIT", qty - i.quantity, "PURCHASE_CORRECTION", shipment=s.id)
+                move(db, user, i.product_id, "CHINA_IN_TRANSIT", qty - (0 if i.id in added_ids else i.quantity), "PURCHASE_CORRECTION", shipment=s.id)
                 i.quantity = qty
                 i.purchase_minor = purchase
             i.unit_cny_minor = money(value["unit_cost"]) if terms else None

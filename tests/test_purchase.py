@@ -91,3 +91,22 @@ def test_received_cny_finance_is_locked_but_metadata_can_change(db):
     p["supplier"] = "Уточненный поставщик"
     shipments.update(db, actor(db), p)
     assert s.purchase_terms["actual_minor"] == 4732000
+
+
+def test_add_item_to_cny_shipment(db):
+    from api.services import catalog
+    catalog.product(db, actor(db), {"name": "Second", "sku": "SECOND", "weight_g": 100})
+    sid = shipments.create(db, actor(db), payload())["id"]
+    db.flush()
+    s = get(db, Shipment, sid)
+    i = rows(db, ShipmentItem, shipment_id=sid)[0]
+    p = payload()
+    p.update(id=sid, edit_token=shipments.edit_token(db, s), date=s.ordered_at.isoformat())
+    p["items"][0]["id"] = i.id
+    p["items"].append(dict(product_id=2, quantity=10, unit_cost="35"))
+    shipments.update(db, actor(db), p)
+    db.flush()
+    items = rows(db, ShipmentItem, shipment_id=sid)
+    assert len(items) == 2
+    assert items[1].quantity == 10
+    assert sum(x.purchase_minor for x in items) == 4732000

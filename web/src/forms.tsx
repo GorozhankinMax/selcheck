@@ -331,7 +331,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
       case "shipment_edit":
         action = "shipment.update";
         payload = { id: item.id, edit_token: item.edit_token, number: v.number, supplier: v.supplier, date: v.date === new Date(new Date(item.ordered_at).getTime() - new Date(item.ordered_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16) ? item.ordered_at : iso(v.date), comment: v.comment,
-          ...(item.status === "TRANSIT" && item.delivery_minor === null && !item.direct_minor ? {currency: v.currency, cny_rate: v.cny_rate, cargo_percent: v.cargo_percent, transfer_percent: v.transfer_percent, actual_paid: v.actual_paid, items: lines.map(l => ({id: l.id, quantity: Number(l.quantity), unit_cost: l.unit_cost}))} : {}) };
+          ...(item.status === "TRANSIT" && item.delivery_minor === null && !item.direct_minor ? {currency: v.currency, cny_rate: v.cny_rate, cargo_percent: v.cargo_percent, transfer_percent: v.transfer_percent, actual_paid: v.actual_paid, items: lines.map(l => ({id: l.id, product_id: Number(l.product_id), quantity: Number(l.quantity), unit_cost: l.unit_cost}))} : {}) };
         break;
       case "shipment":
         action = "shipment.create";
@@ -525,13 +525,14 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
               setV({...v, currency: "CNY", actual_paid: String(item.items.reduce((sum: number, i: Row) => sum + i.purchase_minor, 0) / 100)});
               setLines(lines.map(l => ({...l, unit_cost: ""})));
             }}>Внести расчет в юанях</button></div>}
-            {lines.map((l, i) => <div className="line-block" key={l.id}>
-              <b>{pName(l.product_id)}</b>
+            {lines.map((l, i) => <div className="line-block" key={l.id ?? `new-${i}`}>
+              {l.id ? <b>{pName(l.product_id)}</b> : <label>Товар<select required value={l.product_id} onChange={e => updateLine(i, "product_id", Number(e.target.value))}><option value="">Выберите товар</option>{products.filter(p => !lines.some((other, ix) => ix !== i && Number(other.product_id) === p.id)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
               <div className="form-grid">
                 <label>Количество<input type="number" min="1" step="1" required value={l.quantity} onChange={e => updateLine(i, "quantity", e.target.value)} /></label>
                 <label>Закупка / шт., {v.currency === "CNY" ? "¥" : "₽"}<input type="number" min="0" step="0.01" required value={l.unit_cost} onChange={e => updateLine(i, "unit_cost", e.target.value)} /></label>
               </div>
             </div>)}
+            <button type="button" className="secondary" disabled={busy} onClick={() => setLines([...lines, {product_id: "", quantity: 1, unit_cost: ""}])}><Plus size={16}/> Еще товар</button>
             {v.currency === "CNY" && purchaseFields}
             <p className="notice">Исправление количества обновит товар в пути. Сумма и дата закупки будут скорректированы в денежном журнале с сохранением прежних записей. Указывайте фактически оплаченную закупку.</p>
           </> : <p className="notice">После приемки или распределения доставки здесь доступны только реквизиты. Остатки исправляются инвентаризацией, доставка — отдельной операцией.</p>}
