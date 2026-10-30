@@ -200,6 +200,7 @@ def state(
                         serialize(i) for i in rows(db, ShipmentItem, shipment_id=s.id)
                     ],
                     "economics": economics.shipment_economics(db, s.id, calculated),
+                    "documents": [serialize(d) for d in rows(db, ShipmentDocument, shipment_id=s.id)],
                 }
             )
         return {
@@ -267,6 +268,8 @@ def history(entity: str, id: int, request: Request):
 
 
 def storage():
+    if any(not os.getenv(k) for k in ("S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_BUCKET")):
+        raise HTTPException(503, "Хранилище документов еще не настроено")
     import boto3
 
     return boto3.client(
@@ -280,9 +283,18 @@ def storage():
 
 @app.post("/api/expenses/{id}/document")
 async def upload(id: int, request: Request, file: UploadFile = File(...)):
+    return await upload_document(id, request, file, Expense, Document, "expense_id", "expenses")
+
+
+@app.post("/api/shipments/{id}/document")
+async def upload_shipment(id: int, request: Request, file: UploadFile = File(...)):
+    return await upload_document(id, request, file, Shipment, ShipmentDocument, "shipment_id", "shipments")
+
+
+async def upload_document(id, request, file, parent_model, document_model, parent_key, entity):
     with Session() as db:
         auth.current(request, db)
-        get(db, Expense, id)
+        get(db, parent_model, id)
     data = await file.read(10 * 1024 * 1024 + 1)
     if len(data) > 10 * 1024 * 1024:
         raise HTTPException(413, "Файл больше 10 МБ")
@@ -314,9 +326,9 @@ async def upload(id: int, request: Request, file: UploadFile = File(...)):
         with Session.begin() as db:
             lock(db)
             user = auth.current(request, db)
-            get(db, Expense, id)
-            doc = Document(
-                expense_id=id,
+            get(db, parent_model, id)
+            doc = document_model(
+                **{parent_key: id},
                 key=key,
                 filename=Path(file.filename or "document").name,
                 content_type=typ,
@@ -327,7 +339,7 @@ async def upload(id: int, request: Request, file: UploadFile = File(...)):
             audit(
                 db,
                 user,
-                "expenses",
+                entity,
                 id,
                 "Прикреплен документ",
                 after={"document_id": doc.id},
@@ -340,9 +352,18 @@ async def upload(id: int, request: Request, file: UploadFile = File(...)):
 
 @app.get("/api/documents/{id}")
 def document(id: int, request: Request):
+    return download_document(id, request, Document)
+
+
+@app.get("/api/shipment-documents/{id}")
+def shipment_document(id: int, request: Request):
+    return download_document(id, request, ShipmentDocument)
+
+
+def download_document(id, request, model):
     with Session() as db:
         auth.current(request, db)
-        doc = get(db, Document, id)
+        doc = get(db, model, id)
         obj = storage().get_object(Bucket=os.environ["S3_BUCKET"], Key=doc.key)
         return Response(
             obj["Body"].read(),

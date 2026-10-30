@@ -1,3 +1,4 @@
+import { FilePicker } from "./shipment-documents";
 import { useState, FormEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { State, Row, today, iso, rub } from "./api";
@@ -6,7 +7,7 @@ type Props = {
   kind: string;
   item?: Row;
   data: State;
-  save: (action: string, payload: Row, file?: File) => Promise<void>;
+  save: (action: string, payload: Row, file?: File | File[]) => Promise<void>;
   busy: boolean;
 };
 export const titles: Row = {
@@ -104,6 +105,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
             ],
   );
   const [file, setFile] = useState<File>();
+  const [shipmentFiles, setShipmentFiles] = useState<File[]>([]);
   const [manual, setManual] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   const set = (k: string, x: any) => setV({ ...v, [k]: x });
@@ -406,7 +408,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
         payload = { id: item.id, amount: v.amount, date: iso(v.date) };
         break;
     }
-    await save(action, payload, file);
+    await save(action, payload, kind === "shipment" ? shipmentFiles : file);
   }
   const accountOrders = data.orders.filter(
     (o) =>
@@ -466,6 +468,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
         <>
           {field("number", "Номер поставки")}
           {field("supplier", "Поставщик")}
+          <FilePicker files={shipmentFiles} onChange={setShipmentFiles} disabled={busy} />
           {field("date", "Дата оплаты товара", "datetime-local")}
           {lineEditor(true)}
           <p className="notice">

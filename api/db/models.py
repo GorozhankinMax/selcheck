@@ -264,6 +264,15 @@ class Document(Row, Base):
     size = Column(Integer, nullable=False)
 
 
+class ShipmentDocument(Row, Base):
+    __tablename__ = "shipment_documents"
+    shipment_id = Column(ForeignKey("shipments.id"), nullable=False, index=True)
+    key = Column(String, nullable=False, unique=True)
+    filename = Column(String, nullable=False)
+    content_type = Column(String, nullable=False)
+    size = Column(Integer, nullable=False)
+
+
 class Audit(Row, Base):
     __tablename__ = "audit_log"
     actor_id = Column(ForeignKey("users.id"), nullable=False)

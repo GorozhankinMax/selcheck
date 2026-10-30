@@ -78,27 +78,25 @@ function App() {
     setError("");
     setModal({ kind, item });
   }
-  async function save(action: string, payload: Row, file?: File) {
+  async function save(action: string, payload: Row, file?: File | File[]) {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
       const result = await command(action, payload);
       setModal(undefined);
-      if (file) {
+      const failed: string[] = [];
+      for (const attachment of (Array.isArray(file) ? file : file ? [file] : [])) {
         const fd = new FormData();
-        fd.append("file", file);
+        fd.append("file", attachment);
         try {
-          await api(`/expenses/${result.id}/document`, {
-            method: "POST",
-            body: fd,
-          });
+          const collection = action === "shipment.create" ? "shipments" : "expenses";
+          await api(`/${collection}/${result.id}/document`, { method: "POST", body: fd });
         } catch (e) {
-          setError(
-            "Расход сохранен, но чек не прикрепился: " + (e as Error).message,
-          );
+          failed.push(attachment.name + ": " + (e as Error).message);
         }
       }
+      if (failed.length) setError("Запись сохранена. Не удалось прикрепить: " + failed.join("; ") + ". Добавьте документы в карточке записи.");
       await refresh();
       setToast("Сохранено");
     } catch (e) {

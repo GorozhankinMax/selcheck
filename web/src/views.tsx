@@ -1,3 +1,4 @@
+import { ShipmentDocuments } from "./shipment-documents";
 import { useEffect, useState, ReactNode } from "react";
 import {
   Package,
@@ -796,7 +797,7 @@ export function Shipments({ data, go, open }: ViewProps) {
     </>
   );
 }
-export function ShipmentDetail({ data, id, open }: ViewProps) {
+export function ShipmentDetail({ data, id, open, reload }: ViewProps) {
   const s = data.shipments.find((x) => x.id === id);
   if (!s) return <Empty />;
   const e = s.economics;
@@ -848,6 +849,7 @@ export function ShipmentDetail({ data, id, open }: ViewProps) {
           Внести доставку
         </button>
       </div>
+      <ShipmentDocuments key={s.id} shipment={s} reload={reload} />
       <h2>Экономика партии</h2>
       <Card>
         <div className="metrics-grid">

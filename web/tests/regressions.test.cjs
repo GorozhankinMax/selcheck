@@ -44,7 +44,7 @@ test('server outage preserves session and does not attempt Telegram login', asyn
 test('buy form restores confirmed tax base including zero', () => {
   const { Forms } = load('src/forms.tsx', {}, id => id === './api' ? {
     today: () => '2026-04-01T12:00', rub: String,
-  } : require(id));
+  } : id === './shipment-documents' ? { FilePicker: () => null } : require(id));
   for (const [minor, value] of [[110000, '1100'], [0, '0']]) {
     const html = renderToStaticMarkup(React.createElement(Forms, {
       kind: 'buy', item: { tax_base_minor: minor }, busy: false, save: async () => {},

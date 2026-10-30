@@ -79,8 +79,8 @@ export async function command(action: string, payload: Row) {
   pending.delete(fingerprint);
   return result;
 }
-export async function downloadDocument(id: number, filename = "selcheck-document") {
-  const res = await fetch("/api/documents/" + id, {
+export async function downloadDocument(id: number, filename = "selcheck-document", collection = "documents") {
+  const res = await fetch("/api/" + collection + "/" + id, {
     headers: { Authorization: "Bearer " + token },
   });
   if (!res.ok) throw new Error("Не удалось открыть документ");

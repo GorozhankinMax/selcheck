@@ -1355,3 +1355,31 @@ pre {
     }
   }
 }
+
+/* Safari date controls must shrink with their flex/grid parent. */
+.form, .form label, .line-editor, .line-block { min-width: 0; max-width: 100%; }
+.form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.form input[type="date"], .form input[type="datetime-local"], .date-range input {
+  display: block;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 46px;
+}
+input::-webkit-date-and-time-value { min-width: 0; text-align: left; }
+input::-webkit-datetime-edit { min-width: 0; padding: 0; }
+.attachment-picker { min-width: 0; display: grid; gap: 8px; }
+.attachment-select { display: grid; gap: 8px; font-size: 13px; color: #aabac8; }
+.attachment-select span { display: flex; align-items: center; gap: 6px; }
+.attachment-select input { width: 100%; min-width: 0; max-width: 100%; font-size: 12px; }
+.document-list { list-style: none; padding: 0; margin: 8px 0; }
+.document-list li { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 0; border-bottom: 1px solid #33404b; }
+.document-list li:last-child { border-bottom: 0; }
+.document-list svg { flex-shrink: 0; color: #aabac8; }
+.document-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.document-name small { display: block; margin-top: 3px; color: #aabac8; font-size: 12px; }
+.shipment-documents { margin-top: 20px; }
+.shipment-documents h2 { font-size: 16px; margin-bottom: 12px; }
+.shipment-documents > .secondary { margin-top: 12px; }

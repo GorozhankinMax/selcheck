@@ -181,3 +181,56 @@ def test_session_validation(setup):
         user = db.query(User).filter_by(telegram_id=77).one()
         user.active = False
     assert client.get('/api/auth/session', headers=h).status_code == 401
+
+
+def test_shipment_documents_upload_download_and_auth(setup, monkeypatch):
+    import io
+    from api import main
+    from api.db.models import ShipmentDocument, Document
+    objects = {}
+    class Storage:
+        def put_object(self, **kw): objects[kw['Key']] = kw['Body']
+        def get_object(self, **kw): return {'Body': io.BytesIO(objects[kw['Key']])}
+        def delete_object(self, **kw): objects.pop(kw['Key'], None)
+    monkeypatch.setattr(main, 'storage', lambda: Storage())
+    monkeypatch.setenv('S3_BUCKET', 'test')
+    client, h, _, sessions = setup
+    content = b'%PDF-1.4\nreceipt'
+    assert client.post('/api/shipments/1/document', files={'file': ('receipt.pdf', content)}).status_code == 401
+    assert client.post('/api/shipments/1/document', headers=h, files={'file': ('bad.html', b'<html>bad</html>')}).status_code == 422
+    assert client.post('/api/shipments/1/document', headers=h, files={'file': ('big.pdf', b'%PDF-' + b'x' * (10 * 1024 * 1024))}).status_code == 413
+    for filename, body in [('receipt.pdf', content), ('invoice.png', b'\x89PNG\r\n\x1a\nimage')]:
+        r = client.post('/api/shipments/1/document', headers=h, files={'file': (filename, body)})
+        assert r.status_code == 200, r.text
+        did = r.json()['id']
+        assert client.get(f'/api/shipment-documents/{did}').status_code == 401
+        downloaded = client.get(f'/api/shipment-documents/{did}', headers=h)
+        assert downloaded.content == body
+        assert downloaded.headers['x-content-type-options'] == 'nosniff'
+    state = client.get('/api/state', headers=h).json()
+    assert len(state['shipments'][0]['documents']) == 2
+    with sessions() as db:
+        assert len(rows(db, ShipmentDocument)) == 2
+        assert not rows(db, Document)
+
+
+def test_expense_upload_still_works(setup, monkeypatch):
+    from api import main
+    class Storage:
+        def put_object(self, **kw): pass
+    monkeypatch.setattr(main, 'storage', lambda: Storage())
+    monkeypatch.setenv('S3_BUCKET', 'test')
+    client, h, _, _ = setup
+    eid = cmd(client, h, 'expense.create', {'amount': '100', 'category': 'Прочее'}).json()['id']
+    r = client.post(f'/api/expenses/{eid}/document', headers=h, files={'file': ('receipt.pdf', b'%PDF-1.4')})
+    assert r.status_code == 200, r.text
+    assert r.json()['expense_id'] == eid
+
+
+def test_document_storage_not_configured(setup, monkeypatch):
+    client, h, _, _ = setup
+    for key in ['S3_ACCESS_KEY', 'S3_SECRET_KEY', 'S3_BUCKET']:
+        monkeypatch.delenv(key, raising=False)
+    r = client.post('/api/shipments/1/document', headers=h, files={'file': ('receipt.pdf', b'%PDF-1.4')})
+    assert r.status_code == 503
+    assert 'не настроено' in r.json()['detail']
