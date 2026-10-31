@@ -127,25 +127,18 @@ def costs(db, user, p):
     items = rows(db, ShipmentItem, shipment_id=s.id)
     delivery = money(p["delivery"])
     direct = money(p.get("direct", "0"))
-    if p.get("shares"):
+    if "total_usd" in p:
+        from .delivery import calculate
+        s.delivery_terms = calculate(items, p)
+        allocated = [x["freight_minor"] + x["insurance_minor"] + x["packaging_minor"] for x in s.delivery_terms["items"]]
+    elif p.get("shares"):
         shares = {integer(x["id"], 1): money(x["amount"]) for x in p["shares"]}
         if set(shares) != set(x.id for x in items) or sum(shares.values()) != delivery:
             fail("Распределение должно точно совпадать с доставкой")
         allocated = [shares[i.id] for i in items]
     else:
-        divisor = Decimal(str(p.get("volumetric_divisor", 5000)))
-        if divisor <= 0:
-            fail("Делитель объемного веса должен быть положительным")
-        # grams vs dimensional grams: mm³ / divisor (5000 cm³/kg).
-        weights = [
-            max(
-                Decimal(i.weight_g),
-                Decimal(i.length_mm * i.width_mm * i.height_mm) / divisor,
-            )
-            * i.quantity
-            for i in items
-        ]
-        allocated = split(delivery, weights) if delivery else [0] * len(items)
+        from .delivery import weight
+        allocated = split(delivery, [weight(i) for i in items]) if delivery else [0]*len(items)
     extra = (
         split(direct, [i.purchase_minor or i.quantity for i in items])
         if direct

@@ -78,6 +78,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
               ? ""
               : String((item.delivery_minor || 0) / 100),
           direct: String((item.direct_minor || 0) / 100),
+ total_usd: item.delivery_terms?.total_usd ?? "", insurance_usd: item.delivery_terms?.insurance_usd ?? "0", packaging_usd: item.delivery_terms?.packaging_usd ?? "0",
         }
       : {}),
     ...(kind === "shipment_edit" ? {
@@ -134,7 +135,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
   const currentQuote = quote.body === quoteBody ? quote.value : undefined;
   const [file, setFile] = useState<File>();
   const [shipmentFiles, setShipmentFiles] = useState<Attachment[]>([]);
-  const [manual, setManual] = useState(false);
+
   const [selected, setSelected] = useState<number[]>([]);
   const set = (k: string, x: any) => setV({ ...v, [k]: x });
   const field = (
@@ -366,9 +367,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
           delivery: v.delivery,
           direct: v.direct,
           date: iso(v.date),
-          ...(manual
-            ? { shares: lines.map((l) => ({ id: l.id, amount: l.amount })) }
-            : { volumetric_divisor: v.volumetric_divisor || 5000 }),
+          total_usd: v.total_usd, insurance_usd: v.insurance_usd, packaging_usd: v.packaging_usd,
         };
         break;
       case "buy":
@@ -581,39 +580,10 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
           {field("delivery", "Фактически оплаченная доставка, ₽", "number")}
           {field("direct", "Другие прямые расходы поставки, ₽", "number")}
           {field("date", "Дата оплаты / корректировки", "datetime-local")}
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={manual}
-              onChange={(e) => setManual(e.target.checked)}
-            />
-            Распределить доставку вручную
-          </label>
-          {manual ? (
-            lines.map((l, i) => (
-              <label key={l.id}>
-                {pName(l.product_id)}, ₽
-                <input
-                  required
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={l.amount}
-                  onChange={(e) => updateLine(i, "amount", e.target.value)}
-                />
-              </label>
-            ))
-          ) : (
-            <>
-              {field(
-                "volumetric_divisor",
-                "Делитель объемного веса",
-                "number",
-                false,
-                "По умолчанию 5000 см³/кг. Расчетная нагрузка = максимум физического и объемного веса × количество. Это правило распределения, не тариф перевозчика.",
-              )}
-            </>
-          )}
+          {field("total_usd", "Общий счет, $", "number")}
+          {field("insurance_usd", "В том числе страховка, $", "number")}
+          {field("packaging_usd", "В том числе упаковка, $", "number")}
+          <p className="muted">Оплата в рублях включает перевозку, страховку и упаковку. Страховка распределяется по стоимости закупки, упаковка — по количеству.</p>
           <p className="notice">
             При корректировке денежный журнал отражает разницу. Себестоимость
             ранее проданного товара пересчитается.

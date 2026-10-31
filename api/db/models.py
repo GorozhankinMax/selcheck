@@ -63,6 +63,7 @@ class Supplier(Row, Base):
 
 class Shipment(Row, Base):
     __tablename__ = "shipments"
+    delivery_terms = Column(JSON)
     purchase_terms = Column(JSON)
     number = Column(String(100), unique=True, nullable=False)
     supplier_id = Column(ForeignKey("suppliers.id"), nullable=False)
