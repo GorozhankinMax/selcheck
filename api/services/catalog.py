@@ -42,6 +42,23 @@ def product(db, user, p):
         before,
         serialize(item),
     )
+    if before:
+        from . import shipments
+        affected = set()
+        dimensions = ["weight_g", "length_mm", "width_mm", "height_mm"]
+        for line in rows(db, ShipmentItem, product_id=item.id):
+            if any(getattr(line, k) != getattr(item, k) for k in dimensions):
+                affected.add(line.shipment_id)
+                for k in dimensions:
+                    setattr(line, k, getattr(item, k))
+        for sid in sorted(affected):
+            shipment = get(db, Shipment, sid)
+            if shipment.delivery_minor is not None:
+                terms = shipment.delivery_terms or {}
+                shipments.costs(db, user, {"id": sid,
+                    "delivery": str(Decimal(shipment.delivery_minor) / 100),
+                    "direct": str(Decimal(shipment.direct_minor) / 100),
+                    **{k: terms[k] for k in ["total_usd", "insurance_usd", "packaging_usd"] if k in terms}})
     return {"id": item.id}
 
 

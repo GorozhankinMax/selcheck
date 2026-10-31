@@ -231,33 +231,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
               />
             </label>
           </div>
-          {shipment && (
-            <details>
-              <summary>Вес и размеры в поставке</summary>
-              <p className="muted">
-                Пустые поля используют значения карточки товара.
-              </p>
-              <div className="form-grid">
-                {[
-                  ["weight_g", "Вес, г"],
-                  ["length_mm", "Длина, мм"],
-                  ["width_mm", "Ширина, мм"],
-                  ["height_mm", "Высота, мм"],
-                ].map(([key, label]) => (
-                  <label key={key}>
-                    {label}
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={l[key] ?? ""}
-                      onChange={(e) => updateLine(i, key, e.target.value)}
-                    />
-                  </label>
-                ))}
-              </div>
-            </details>
-          )}
+          {shipment && <small>Вес и размеры используются из карточки товара. Изменения карточки пересчитают поставки.</small>}
           {lines.length > 1 && (
             <button
               type="button"

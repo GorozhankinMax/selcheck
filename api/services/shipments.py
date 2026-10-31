@@ -34,7 +34,7 @@ def create(db, user, p):
         cost = terms["allocations"][index] if terms else money(i["unit_cost"]) * q
         total += cost
         dims = {
-            k: integer(i.get(k, getattr(product, k)))
+            k: integer(getattr(product, k))
             for k in ["weight_g", "length_mm", "width_mm", "height_mm"]
         }
         db.add(
@@ -125,6 +125,10 @@ def costs(db, user, p):
     s = get(db, Shipment, p["id"])
     before = serialize(s)
     items = rows(db, ShipmentItem, shipment_id=s.id)
+    for i in items:
+        product = get(db, Product, i.product_id)
+        for key in ["weight_g", "length_mm", "width_mm", "height_mm"]:
+            setattr(i, key, getattr(product, key))
     delivery = money(p["delivery"])
     direct = money(p.get("direct", "0"))
     if "total_usd" in p:

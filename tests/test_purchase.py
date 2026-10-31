@@ -110,3 +110,27 @@ def test_add_item_to_cny_shipment(db):
     assert len(items) == 2
     assert items[1].quantity == 10
     assert sum(x.purchase_minor for x in items) == 4732000
+
+
+def test_product_dimensions_reallocate_delivery_without_cash(db):
+    from api.services import catalog
+    from api.db.models import Product
+    catalog.product(db, actor(db), {"name":"Second", "sku":"S", "weight_g":360,"length_mm":310,"width_mm":30,"height_mm":160})
+    p=payload()
+    p["items"].append(dict(product_id=2,quantity=100,unit_cost="50"))
+    sid=shipments.create(db,actor(db),p)["id"]
+    db.flush()
+    lines=rows(db,ShipmentItem,shipment_id=sid)
+    shipments.receive(db,actor(db),{"id":sid,"items":[{"id":i.id,"received":i.quantity} for i in lines]})
+    shipments.costs(db,actor(db),dict(id=sid,delivery="7500",total_usd="90",insurance_usd="15",packaging_usd="5"))
+    db.flush()
+    cash_count=len(rows(db,Cash))
+    old=lines[0].delivery_minor
+    catalog.product(db,actor(db),dict(id=2,name="Second",sku="S",width_mm=80))
+    db.flush()
+    assert lines[1].width_mm == 80
+    assert lines[0].delivery_minor != old
+    assert sum(i.delivery_minor for i in lines) == 750000
+    assert len(rows(db,Cash)) == cash_count
+    for i in lines:
+        assert rows(db,Batch,shipment_item_id=i.id)[0].total_cost_minor == i.purchase_minor+i.delivery_minor+i.direct_minor
