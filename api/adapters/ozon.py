@@ -28,3 +28,68 @@ def catalog_preview():
                 "total": result.get("total_items", result.get("total")), "limited": len(items) >= 100}
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise HTTPException(502, "Не удалось получить каталог Ozon. Повторите проверку позже")
+
+
+def diagnostic_request(path, body):
+    client_id = os.getenv("OZON_CLIENT_ID", "").strip()
+    key = os.getenv("OZON_API_KEY", "").strip()
+    if not client_id or not key:
+        raise HTTPException(503, "Не настроены ключи Ozon")
+    try:
+        with httpx.Client(timeout=20) as client:
+            response = client.post("https://api-seller.ozon.ru"+path,
+                headers={"Client-Id":client_id,"Api-Key":key},json=body)
+        if response.status_code != 200:
+            raise HTTPException(502, "Ozon: HTTP " + str(response.status_code) + ". Проверьте номер отправления и права API")
+        return response.json()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "Ozon недоступен или вернул некорректный ответ")
+
+
+def safe_diagnostic(value):
+    # Explicit allowlist: never return addresses, customer details, marks or credentials.
+    allowed = {"result","returns","has_next","posting_number","order_number","order_id","status","schema",
+        "id","source_id","clearing_id","return_clearing_id","exemplar_id","exemplars","product_exemplars",
+        "products","product","sku","offer_id","product_id","name","quantity","price","currency_code",
+        "type","return_reason_name","in_process_at","created_at"}
+    if isinstance(value, dict):
+        return {k:safe_diagnostic(v) for k,v in value.items() if k in allowed}
+    if isinstance(value, list):
+        return [safe_diagnostic(v) for v in value]
+    return value
+
+
+def exemplar_ids(value):
+    found=set()
+    if isinstance(value,dict):
+        for k,v in value.items():
+            if k=="exemplar_id" and v not in (None,0,"0",""):
+                found.add(str(v))
+            elif isinstance(v,(dict,list)):
+                found.update(exemplar_ids(v))
+    elif isinstance(value,list):
+        for v in value:
+            found.update(exemplar_ids(v))
+    return sorted(found)
+
+
+def diagnose(kind, number="", last_id=0):
+    if kind=="returns":
+        raw=diagnostic_request("/v1/returns/list",{"filter":{},"limit":100,"last_id":last_id})
+        entries=raw.get("returns")
+        if not isinstance(entries,list):
+            raise HTTPException(502,"Неожиданный формат списка возвратов Ozon")
+        next_id=entries[-1].get("id") if entries and raw.get("has_next") else None
+    else:
+        if not number:
+            raise HTTPException(422,"Укажите номер отправления")
+        path="/v3/posting/fbs/get" if kind=="fbs" else "/v2/posting/fbo/get"
+        body={"posting_number":number}
+        if kind=="fbs":
+            body["with"]={"product_exemplars":True}
+        raw=diagnostic_request(path,body)
+        if "result" not in raw:
+            raise HTTPException(502,"Неожиданный формат отправления Ozon")
+        next_id=None
+    filtered=safe_diagnostic(raw)
+    return {"kind":kind,"number":number,"data":filtered,"exemplar_ids":exemplar_ids(filtered),"next_id":next_id}

@@ -142,6 +142,21 @@ def ozon_preview(request: Request):
     return catalog_preview()
 
 
+class OzonDiagnostic(BaseModel):
+    kind: str = Field(pattern="^(fbs|fbo|returns)$")
+    number: str = Field(default="", max_length=100, pattern="^[0-9-]*$")
+    last_id: int = Field(default=0, ge=0)
+
+
+@app.post("/api/integrations/ozon/diagnostic")
+def ozon_diagnostic(body: OzonDiagnostic, request: Request):
+    with Session() as db:
+        if auth.current(request, db).role != "admin":
+            raise HTTPException(403, "Диагностика доступна администратору")
+    from api.adapters.ozon import diagnose
+    return diagnose(body.kind, body.number, body.last_id)
+
+
 @app.get("/api/state")
 def state(
     request: Request,

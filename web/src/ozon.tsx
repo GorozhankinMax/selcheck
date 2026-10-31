@@ -1,3 +1,4 @@
+import {OzonDiagnostic} from "./ozon-diagnostic";
 import {useState} from "react";
 import {api, Row} from "./api";
 export function OzonConnection() {
@@ -19,5 +20,6 @@ export function OzonConnection() {
       {result.limited && <p className="muted">Предпросмотр ограничен первыми 100 товарами.</p>}
       <details><summary>Артикулы Ozon</summary>{result.items.map((i: Row)=><div className="detail-line" key={i.product_id}><span>{i.offer_id}</span><small>ID {i.product_id}</small></div>)}</details>
     </div>}
+    <OzonDiagnostic/>
   </section>;
 }

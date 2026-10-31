@@ -45,3 +45,28 @@ def test_links_saved_and_unique(setup, monkeypatch):
     assert cmd(client,user,"product.save",p).status_code==422
     assert cmd(client,admin,"product.save",p).status_code==200
     assert client.get("/api/state",headers=admin).json()["products"][0]["ozon_links"]==[]
+
+
+def test_diagnostic_filters_and_no_guess(monkeypatch):
+    monkeypatch.setattr(ozon,"diagnostic_request",lambda path,body:{"result":{"posting_number":"1-2-3","customer":{"name":"Private"},"product_exemplars":{"products":[{"sku":10,"exemplars":[{"exemplar_id":999,"mandatory_mark":"secret"}]}]}}})
+    result=ozon.diagnose("fbs","1-2-3")
+    assert result["exemplar_ids"]==["999"]
+    assert "Private" not in str(result) and "secret" not in str(result)
+    assert ozon.exemplar_ids({"products":[{"sku":999}]})==[]
+
+
+def test_diagnostic_returns_pagination(monkeypatch):
+    monkeypatch.setattr(ozon,"diagnostic_request",lambda path,body:{"returns":[{"id":12,"exemplars":[]}],"has_next":True})
+    result=ozon.diagnose("returns")
+    assert result["next_id"]==12
+    assert result["exemplar_ids"]==[]
+
+
+def test_diagnostic_access(setup,monkeypatch):
+    client,admin,user,_=setup
+    monkeypatch.setattr(ozon,"diagnose",lambda *args:{"data":{},"exemplar_ids":[]})
+    path="/api/integrations/ozon/diagnostic"
+    assert client.post(path,json={"kind":"returns"}).status_code==401
+    assert client.post(path,json={"kind":"returns"},headers=user).status_code==403
+    assert client.post(path,json={"kind":"returns"},headers=admin).status_code==200
+    assert client.post(path,json={"kind":"delete"},headers=admin).status_code==422
