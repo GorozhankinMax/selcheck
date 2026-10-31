@@ -133,6 +133,8 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
     return () => { clearTimeout(timer); controller.abort(); };
   }, [quoteBody]);
   const currentQuote = quote.body === quoteBody ? quote.value : undefined;
+  const [extraCosts, setExtraCosts] = useState<Row[]>(() => item.extra_costs ?? (item.direct_minor ? [{name: "Ранее внесенные прямые расходы", amount: String(item.direct_minor/100), rule: "purchase"}] : []));
+  const changeExtra = (index: number, key: string, value: any) => setExtraCosts(old => old.map((x,i) => i === index ? {...x,[key]:value} : x));
   const [file, setFile] = useState<File>();
   const [shipmentFiles, setShipmentFiles] = useState<Attachment[]>([]);
 
@@ -339,7 +341,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
         payload = {
           id: item.id,
           delivery: v.delivery,
-          direct: v.direct,
+          extra_costs: extraCosts,
           date: iso(v.date),
           total_usd: v.total_usd, insurance_usd: v.insurance_usd, packaging_usd: v.packaging_usd,
         };
@@ -552,7 +554,18 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
       {kind === "costs" && (
         <>
           {field("delivery", "Фактически оплаченная доставка, ₽", "number")}
-          {field("direct", "Другие прямые расходы поставки, ₽", "number")}
+          <h3>Дополнительные расходы</h3>
+          <p className="muted">Сверх общей оплаты доставки. Не добавляйте сюда уже включенные расходы.</p>
+          {extraCosts.map((expense, index) => <div className="line-block" key={index}>
+            <label>Название расхода<input required maxLength={200} value={expense.name} onChange={e => changeExtra(index, "name", e.target.value)}/></label>
+            <label>Сумма, ₽<input required type="number" min="0" step="0.01" value={expense.amount} onChange={e => changeExtra(index, "amount", e.target.value)}/></label>
+            <label>Распределение<select value={expense.rule} onChange={e => changeExtra(index, "rule", e.target.value)}>
+              <option value="quantity">По количеству — поровну на сумку</option><option value="weight">По весу</option><option value="volume">По объему</option><option value="purchase">По стоимости закупки с комиссиями</option><option value="product">На конкретный товар</option>
+            </select></label>
+            {expense.rule === "product" && <label>Товар<select required value={expense.product_id ?? ""} onChange={e => changeExtra(index, "product_id", Number(e.target.value))}><option value="">Выберите товар</option>{item.items.map((i: Row) => <option key={i.product_id} value={i.product_id}>{pName(i.product_id)}</option>)}</select></label>}
+            <button type="button" className="text-button negative" onClick={() => setExtraCosts(extraCosts.filter((_,i) => i !== index))}><Trash2 size={14}/> Убрать расход</button>
+          </div>)}
+          <button type="button" className="secondary" onClick={() => setExtraCosts([...extraCosts,{name: "", amount: "", rule: "quantity"}])}><Plus size={16}/> Добавить расход</button>
           {field("date", "Дата оплаты / корректировки", "datetime-local")}
           {field("total_usd", "Общий счет, $", "number")}
           {field("insurance_usd", "В том числе страховка, $", "number")}

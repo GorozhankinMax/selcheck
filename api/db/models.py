@@ -63,6 +63,7 @@ class Supplier(Row, Base):
 
 class Shipment(Row, Base):
     __tablename__ = "shipments"
+    extra_costs = Column(JSON)
     delivery_terms = Column(JSON)
     purchase_terms = Column(JSON)
     number = Column(String(100), unique=True, nullable=False)

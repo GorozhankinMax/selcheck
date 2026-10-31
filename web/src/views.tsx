@@ -862,6 +862,7 @@ export function ShipmentDetail({ data, id, open, reload }: ViewProps) {
         {!!s.purchase_terms.difference_minor && <p className="muted">Отличие от расчета: {rub(s.purchase_terms.difference_minor)}</p>}
       </Card>}
       {s.delivery_terms && <Card><h3>Оплата доставки</h3>{["Перевозка", "Страховка", "Упаковка"].map((label, index) => <div className="detail-line" key={label}><span>{label}</span><b>{rub(s.delivery_terms.parts_minor[index])}</b></div>)}</Card>}
+      {!!s.extra_costs?.length && <Card><h3>Дополнительные расходы</h3>{s.extra_costs.map((x: Row, index: number) => <div className="detail-line" key={index}><span>{x.name}<small>{({quantity: "По количеству", weight: "По весу", volume: "По объему", purchase: "По стоимости закупки", product: "На конкретный товар"} as Row)[x.rule]}</small></span><b>{rub(Number(x.amount)*100)}</b></div>)}</Card>}
       <ShipmentDocuments key={s.id} shipment={s} reload={reload} />
       <h2>Экономика партии</h2>
       <Card>

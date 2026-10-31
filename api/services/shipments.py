@@ -143,11 +143,12 @@ def costs(db, user, p):
     else:
         from .delivery import weight
         allocated = split(delivery, [weight(i) for i in items]) if delivery else [0]*len(items)
-    extra = (
-        split(direct, [i.purchase_minor or i.quantity for i in items])
-        if direct
-        else [0] * len(items)
-    )
+    from .delivery import extras
+    entries = p.get("extra_costs", s.extra_costs)
+    if entries is None:
+        entries = [{"name": "Ранее внесенные прямые расходы", "amount": str(Decimal(direct)/100), "rule": "purchase"}] if direct else []
+    s.extra_costs, extra = extras(items, entries)
+    direct = sum(extra)
     diff = delivery + direct - (s.delivery_minor or 0) - s.direct_minor
     if diff:
         db.add(

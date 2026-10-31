@@ -22,3 +22,16 @@ def test_density_tariffs():
     assert float(weight(b)) == 79.2
     b.width_mm=80
     assert float(weight(b)) == 126.976
+
+
+def test_multiple_extra_rules():
+    from api.services.delivery import extras
+    lines=items()
+    lines[0].purchase_minor=3000000
+    lines[1].purchase_minor=2000000
+    lines[0].product_id=1
+    lines[1].product_id=2
+    saved, allocated=extras(lines,[dict(name="Car",amount="1000",rule="quantity"),dict(name="Check",amount="200",rule="product",product_id=2),dict(name="Fee",amount="100",rule="purchase")])
+    # Stub objects use IDs as product IDs.
+    assert sum(allocated)==130000
+    assert allocated==[56000,74000]
