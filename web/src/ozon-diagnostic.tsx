@@ -1,19 +1,32 @@
 import {useState} from "react";
 import {api,Row} from "./api";
 export function OzonDiagnostic(){
- const [number,setNumber]=useState("");const [kind,setKind]=useState("fbs");
- const [results,setResults]=useState<Row[]>([]);const [error,setError]=useState("");const [busy,setBusy]=useState(false);
- async function load(lastId=0){setBusy(true);setError("");try{const r=await api("/integrations/ozon/diagnostic",{method:"POST",body:JSON.stringify({kind,number:kind==="returns"?"":number.trim(),last_id:lastId})});setResults(old=>[r,...old].slice(0,20));}catch(e){setError(e instanceof Error?e.message:"Ошибка");}finally{setBusy(false);}}
- const matches=[...new Set(results.flatMap(r=>r.exemplar_ids))].filter(id=>results.filter(r=>r.exemplar_ids.includes(id)).length>1);
- return <section className="delivery-extras"><h3>Диагностика заказов и возвратов</h3><p className="muted">Только просмотр. Данные не записываются в учет. Загрузите исходное FBS-отправление, возвраты и известное повторное FBO-отправление.</p>
- <label>Что загрузить<select disabled={busy} value={kind} onChange={e=>setKind(e.target.value)}><option value="fbs">FBS-отправление</option><option value="returns">Возвраты — по 100 записей</option><option value="fbo">FBO-отправление</option></select></label>
- {kind!=="returns"&&<label>Номер отправления (с последним суффиксом)<input value={number} onChange={e=>setNumber(e.target.value)} placeholder="12345678-0001-1"/></label>}
- <button className="secondary" disabled={busy||(kind!=="returns"&&!number.trim())} onClick={()=>load()}>{busy?"Загружаю…":"Загрузить для проверки"}</button>
+ const [number,setNumber]=useState("");const [kind,setKind]=useState("returns");const [query,setQuery]=useState("");
+ const [returns,setReturns]=useState<Row[]>([]);const [next,setNext]=useState<number|null>(null);
+ const [orders,setOrders]=useState<Row[]>([]);const [error,setError]=useState("");const [busy,setBusy]=useState(false);
+ async function load(type=kind,posting=number,lastId=0){setBusy(true);setError("");try{
+ const r=await api("/integrations/ozon/diagnostic",{method:"POST",body:JSON.stringify({kind:type,number:type==="returns"?"":posting.trim(),last_id:lastId})});
+ if(type==="returns"){setReturns(old=>[...new Map([...(lastId?old:[]),...(r.data.returns??[])].map(x=>[String(x.id),x])).values()]);setNext(r.next_id??null);}
+ else setOrders(old=>[r,...old.filter(x=>!(x.kind===r.kind&&x.number===r.number))]);
+ }catch(e){setError(e instanceof Error?e.message:"Ошибка");}finally{setBusy(false);}}
+ const details=(data:Row)=><details><summary>Технические данные</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:300,overflow:"auto"}}>{JSON.stringify(data,null,2)}</pre></details>;
+ return <section className="delivery-extras"><h3>Проверка возвратов Ozon</h3><p className="muted">Загрузите возвраты, найдите Slim Pouch и нажмите «Проверить отправление». Учет не меняется. Поиск работает по загруженным страницам.</p>
+ <label>Что загрузить<select disabled={busy} value={kind} onChange={e=>setKind(e.target.value)}><option value="returns">Возвраты</option><option value="fbs">FBS по номеру</option><option value="fbo">FBO по номеру</option></select></label>
+ {kind!=="returns"&&<label>Полный номер отправления<input value={number} onChange={e=>setNumber(e.target.value)} placeholder="12345678-0001-1"/></label>}
+ <button className="secondary" disabled={busy||(kind!=="returns"&&!number.trim())} onClick={()=>load()}>{busy?"Загружаю…":"Загрузить"}</button>
  {error&&<p className="error" role="alert">{error}</p>}
- {!!matches.length&&<p className="notice">Повторяющиеся exemplar_id: {matches.join(", ")}. Сверьте номера отправлений: повторная загрузка того же ответа тоже дает совпадение. Это еще не доказательство полной цепочки.</p>}
- {results.map((r,index)=><div className="line-block" key={index}><b>{r.kind.toUpperCase()} {r.number}</b><p>Идентификаторы экземпляров: {r.exemplar_ids.length?r.exemplar_ids.join(", "):"Ozon не передал"}</p>
- <details><summary>Данные для сверки</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:400,overflow:"auto"}}>{JSON.stringify(r.data,null,2)}</pre></details>
- {r.next_id!=null&&kind==="returns"&&<button disabled={busy} className="secondary" onClick={()=>load(r.next_id)}>Следующие 100 возвратов</button>}</div>)}
- {!!results.length&&<button className="text-button" onClick={()=>setResults([])}>Очистить результаты просмотра</button>}
+ {!!returns.length&&<><label>Найти товар или отправление<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Slim Pouch или артикул"/></label><small>Загружено возвратов: {returns.length}</small></>}
+ {returns.filter(x=>[x.product?.name,x.product?.offer_id,x.product?.sku,x.posting_number].join(" ").toLowerCase().includes(query.toLowerCase())).map(x=>{
+ const ids=(x.exemplars??[]).map((e:Row)=>String(e.exemplar_id??"")).filter((id:string)=>id&&id!=="0");
+ const related=orders.filter(o=>o.exemplar_ids.some((id:string)=>ids.includes(id)));
+ return <article className="line-block" key={x.id}><b>{x.product?.name||x.product?.offer_id||"Товар без названия"}</b>
+ <small>Артикул: {x.product?.offer_id??"—"} · {x.product?.quantity??"—"} шт.</small><p>{x.schema} · Отправление {x.posting_number??"не передано"}</p><small>{x.return_reason_name}</small>
+ <p>{ids.length?`Ozon передал идентификаторы экземпляров: ${ids.length}`:"Идентификатор экземпляра отсутствует — связь не подтверждена"}</p>
+ {!!related.length&&<p className="notice">Совпадение экземпляра с загруженными отправлениями: {related.map(o=>o.number).join(", ")}. Совпадение с собственным заказом возврата не доказывает повторную продажу.</p>}
+ {x.posting_number&&["fbs","fbo"].includes(String(x.schema).toLowerCase())&&<button className="secondary" disabled={busy} onClick={()=>load(String(x.schema).toLowerCase(),x.posting_number)}>Проверить отправление</button>}
+ {details(x)}</article>})}
+ {next!=null&&<button disabled={busy} className="secondary" onClick={()=>load("returns","",next)}>Загрузить еще 100 возвратов</button>}
+ {orders.map(r=><article className="line-block" key={r.kind+r.number}><b>{r.kind.toUpperCase()} {r.number}</b><p>Статус Ozon: {r.data.result?.status??"не передан"}</p><p>{r.exemplar_ids.length?`Идентификаторов экземпляров: ${r.exemplar_ids.length}`:"Ozon не передал идентификаторы экземпляров"}</p>{details(r.data)}</article>)}
+ {(returns.length>0||orders.length>0)&&<button className="text-button" onClick={()=>{setReturns([]);setOrders([]);setNext(null);}}>Очистить просмотр</button>}
  </section>;
 }
