@@ -841,7 +841,7 @@ export function ShipmentDetail({ data, id, open, reload }: ViewProps) {
         </div>
         <p className="muted">{s.comment}</p>
       </Card>
-      <div className="two">
+      <div className="two shipment-actions">
         {s.status === "TRANSIT" && (
           <button className="primary" onClick={() => open("receive", s)}>
             Принять поставку

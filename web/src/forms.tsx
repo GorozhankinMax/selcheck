@@ -554,7 +554,13 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
       {kind === "costs" && (
         <>
           {field("delivery", "Фактически оплаченная доставка, ₽", "number")}
-          <h3>Дополнительные расходы</h3>
+          {field("date", "Дата оплаты / корректировки", "datetime-local")}
+          {field("total_usd", "Общий счет, $", "number")}
+          {field("insurance_usd", "В том числе страховка, $", "number")}
+          {field("packaging_usd", "В том числе упаковка, $", "number")}
+          <p className="muted">Оплата в рублях включает перевозку, страховку и упаковку. Страховка распределяется по стоимости закупки, упаковка — по количеству.</p>
+          <section className="delivery-extras" aria-label="Дополнительные расходы">
+<h3>Дополнительные расходы</h3>
           <p className="muted">Сверх общей оплаты доставки. Не добавляйте сюда уже включенные расходы.</p>
           {extraCosts.map((expense, index) => <div className="line-block" key={index}>
             <label>Название расхода<input required maxLength={200} value={expense.name} onChange={e => changeExtra(index, "name", e.target.value)}/></label>
@@ -566,11 +572,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
             <button type="button" className="text-button negative" onClick={() => setExtraCosts(extraCosts.filter((_,i) => i !== index))}><Trash2 size={14}/> Убрать расход</button>
           </div>)}
           <button type="button" className="secondary" onClick={() => setExtraCosts([...extraCosts,{name: "", amount: "", rule: "quantity"}])}><Plus size={16}/> Добавить расход</button>
-          {field("date", "Дата оплаты / корректировки", "datetime-local")}
-          {field("total_usd", "Общий счет, $", "number")}
-          {field("insurance_usd", "В том числе страховка, $", "number")}
-          {field("packaging_usd", "В том числе упаковка, $", "number")}
-          <p className="muted">Оплата в рублях включает перевозку, страховку и упаковку. Страховка распределяется по стоимости закупки, упаковка — по количеству.</p>
+                    </section>
           <p className="notice">
             При корректировке денежный журнал отражает разницу. Себестоимость
             ранее проданного товара пересчитается.
