@@ -1,3 +1,4 @@
+import { OzonConnection } from "./ozon";
 import { ShipmentDocuments } from "./shipment-documents";
 import { useEffect, useState, ReactNode } from "react";
 import {
@@ -1194,16 +1195,16 @@ export function SettingsView({ data, open, go }: ViewProps) {
       <Heading title="Настройки" sub={"Вы вошли как " + data.user.name} />
       <Card>
         <h2>Интеграции</h2>
-        {["Ozon", "Яндекс Маркет"].map((x) => (
+        {["Яндекс Маркет"].map((x) => (
           <div className="detail-line" key={x}>
             <b>{x}</b>
             <span className="tag">Не подключено</span>
           </div>
         ))}
         <p className="muted">
-          Синхронизация заказов и финансов подготовлена отдельными адаптерами.
-          Реальные API пока не подключаются.
+          Автоматическая загрузка заказов и финансов пока не включена.
         </p>
+        {data.user.role === "admin" && <OzonConnection />}
         {data.mock_enabled && (
           <button className="secondary full" onClick={() => open("mock")}>
             Создать тестовый заказ

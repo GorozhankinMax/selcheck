@@ -132,6 +132,16 @@ def purchase_quote(body: dict, request: Request):
         raise HTTPException(422, str(e) if isinstance(e, ValueError) else "Проверьте заполнение расчета")
 
 
+@app.get("/api/integrations/ozon/preview")
+def ozon_preview(request: Request):
+    with Session() as db:
+        user = auth.current(request, db)
+        if user.role != "admin":
+            raise HTTPException(403, "Проверка подключения доступна администратору")
+    from api.adapters.ozon import catalog_preview
+    return catalog_preview()
+
+
 @app.get("/api/state")
 def state(
     request: Request,
