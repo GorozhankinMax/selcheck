@@ -1,3 +1,4 @@
+import { OzonLinks } from "./ozon-links";
 import type { Attachment } from "./api";
 import { FilePicker } from "./shipment-documents";
 import { useState, useEffect, FormEvent } from "react";
@@ -135,6 +136,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
   const currentQuote = quote.body === quoteBody ? quote.value : undefined;
   const [extraCosts, setExtraCosts] = useState<Row[]>(() => item.extra_costs ?? (item.direct_minor ? [{name: "Ранее внесенные прямые расходы", amount: String(item.direct_minor/100), rule: "purchase"}] : []));
   const changeExtra = (index: number, key: string, value: any) => setExtraCosts(old => old.map((x,i) => i === index ? {...x,[key]:value} : x));
+  const [ozonLinks, setOzonLinks] = useState<number[]>(() => (item.ozon_links ?? []).map((x: Row) => x.external_id));
   const [file, setFile] = useState<File>();
   const [shipmentFiles, setShipmentFiles] = useState<Attachment[]>([]);
 
@@ -290,6 +292,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
     switch (kind) {
       case "product":
         action = "product.save";
+        payload = {...v, ozon_links: ozonLinks};
         break;
       case "sale":
       case "mock":
@@ -472,6 +475,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
         <>
           {field("name", "Название")}
           {field("sku", "Артикул")}
+          <OzonLinks selected={ozonLinks} onChange={setOzonLinks} products={data.products} currentId={item.id} initial={item.ozon_links ?? []} disabled={busy || data.user?.role !== "admin"}/>
           <div className="form-grid">
             {field("weight_g", "Вес, г", "number")}
             {field("length_mm", "Длина, мм", "number")}

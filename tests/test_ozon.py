@@ -29,3 +29,19 @@ def test_missing_key(monkeypatch):
     with pytest.raises(HTTPException) as e:
         ozon.catalog_preview()
     assert e.value.status_code == 503
+
+
+def test_links_saved_and_unique(setup, monkeypatch):
+    from test_api import cmd
+    client,admin,user,sessions=setup
+    monkeypatch.setenv("OZON_CLIENT_ID","123")
+    monkeypatch.setattr(ozon,"catalog_preview",lambda:{"items":[{"product_id":55,"offer_id":"bag"}]})
+    p=dict(id=1,name="Slim Pouch",sku="SLIM",ozon_links=[55])
+    assert cmd(client,admin,"product.save",p).status_code==200
+    state=client.get("/api/state",headers=admin).json()
+    assert state["products"][0]["ozon_links"][0]["external_id"]==55
+    assert cmd(client,admin,"product.save",dict(name="Second",sku="SECOND",ozon_links=[55])).status_code==422
+    p["ozon_links"]=[]
+    assert cmd(client,user,"product.save",p).status_code==422
+    assert cmd(client,admin,"product.save",p).status_code==200
+    assert client.get("/api/state",headers=admin).json()["products"][0]["ozon_links"]==[]

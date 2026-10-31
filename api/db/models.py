@@ -313,3 +313,12 @@ Index("ix_order_state", Order.internal_status)
 Index("ix_item_order", OrderItem.order_id)
 Index("ix_batch_fifo", Batch.product_id, Batch.received_at, Batch.id)
 Index("ix_audit_entity", Audit.entity, Audit.entity_id, Audit.created_at)
+
+
+class OzonLink(Row, Base):
+    __tablename__ = "ozon_product_links"
+    product_id = Column(ForeignKey("products.id"), nullable=False)
+    client_id = Column(String, nullable=False)
+    external_id = Column(BigInteger, nullable=False)
+    offer_id = Column(String, nullable=False)
+    __table_args__ = (UniqueConstraint("client_id", "external_id"),)

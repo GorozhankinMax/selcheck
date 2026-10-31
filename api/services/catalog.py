@@ -33,6 +33,34 @@ def product(db, user, p):
     item.active = bool(p.get("active", True))
     db.add(item)
     db.flush()
+    if "ozon_links" in p:
+        import os
+        client_id = os.getenv("OZON_CLIENT_ID", "").strip()
+        requested = p["ozon_links"]
+        if not isinstance(requested, list) or len(requested) > 100:
+            fail("Некорректный список связей Ozon")
+        ids = [integer(x, 1) for x in requested]
+        if len(set(ids)) != len(ids):
+            fail("Товар Ozon выбран повторно")
+        old = rows(db, OzonLink, product_id=item.id, client_id=client_id)
+        if set(ids) != {x.external_id for x in old}:
+            if user.role != "admin":
+                fail("Связи Ozon изменяет администратор")
+            from api.adapters.ozon import catalog_preview
+            external = {x["product_id"]: x for x in catalog_preview()["items"]} if ids else {}
+            for external_id in ids:
+                if external_id not in external and external_id not in {x.external_id for x in old}:
+                    fail("Товар не найден в загруженном каталоге Ozon")
+                links = rows(db, OzonLink, client_id=client_id, external_id=external_id)
+                if links and links[0].product_id != item.id:
+                    fail("Этот товар Ozon уже связан с другим товаром SelCheck")
+            for link in old:
+                if link.external_id not in ids:
+                    db.delete(link)
+            for external_id in ids:
+                if external_id not in {x.external_id for x in old}:
+                    db.add(OzonLink(product_id=item.id,client_id=client_id,external_id=external_id,offer_id=external[external_id]["offer_id"]))
+            audit(db,user,"products",item.id,"Изменены связи Ozon",{"ids":[x.external_id for x in old]}, {"ids":ids,"client_id":client_id})
     audit(
         db,
         user,
