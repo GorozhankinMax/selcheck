@@ -1,5 +1,6 @@
-import {useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {api,Row} from "./api";
+type SearchJob = {id:number; from:number; end:number; cursor:string; seen:string[]; pages:number; checked:number; matches:Row[]; phase:string; message?:string};
 export function OzonDiagnostic(){
  const [number,setNumber]=useState("");const [kind,setKind]=useState("returns");const [query,setQuery]=useState("");
  const [returns,setReturns]=useState<Row[]>([]);const [next,setNext]=useState<number|null>(null);
@@ -9,40 +10,55 @@ export function OzonDiagnostic(){
  if(type==="returns"){setReturns(old=>[...new Map([...(lastId?old:[]),...(r.data.returns??[])].map(x=>[String(x.id),x])).values()]);setNext(r.next_id??null);}
  else setOrders(old=>[r,...old.filter(x=>!(x.kind===r.kind&&x.number===r.number))]);
  }catch(e){setError(e instanceof Error?e.message:"Ошибка");}finally{setBusy(false);}}
- const [search,setSearch]=useState<Row>();
- async function findFbo(x:Row){
-   const start=Date.parse(x.logistic?.return_date);
-   if(!Number.isFinite(start)){setError("Ozon не передал дату возврата");return;}
-   const end=Date.now();
-   setSearch(undefined);setError("");setBusy(true);
-   const found=new Map<string,Row>();
+ const [search,setSearch]=useState<SearchJob>();
+ const active = useRef<AbortController | null>(null);
+ useEffect(() => () => active.current?.abort(), []);
+ async function findFbo(x:Row, resume=false){
+   if(active.current) return;
+   const start = Date.parse(x.logistic?.return_date);
+   const end = Date.now();
+   const job:SearchJob = resume && search && search.id === x.id ? {...search, matches:[...search.matches]} : {
+     id:x.id, from:start, end, cursor:"", seen:[] as string[], pages:0, checked:0, matches:[] as Row[], phase:"scan"
+   };
+   const controller = new AbortController();
+   active.current = controller;
+   setBusy(true);setError("");
+   const show = (message:string) => setSearch({...job,matches:[...job.matches],message});
+   async function request(path:string, body:Row){
+     const timer = window.setTimeout(()=>controller.abort("timeout"),30000);
+     try { return await api(path,{method:"POST",signal:controller.signal,body:JSON.stringify(body)}); }
+     finally {window.clearTimeout(timer);}
+   }
    try {
-     for(let from=start;from<end;){
-       const to=Math.min(end,from+364*86400000);let cursor="";const seen=new Set<string>();
-       do {
-         const page=await api("/integrations/ozon/fbo-search",{method:"POST",body:JSON.stringify({since:new Date(from).toISOString(),until:new Date(to).toISOString(),offer_id:x.product.offer_id,cursor})});
-         for(const m of page.matches) found.set(m.number,m);
-         cursor=page.cursor||"";if(cursor&&seen.has(cursor))throw new Error("Ozon повторил страницу FBO");seen.add(cursor);
-       }while(cursor);
-       from=to;
+     if(!Number.isFinite(job.from) || job.from>job.end){job.phase="invalid";show("Проверьте дату возврата: Ozon передал некорректную дату");return;}
+     const returnedIds=new Set((x.exemplars ?? []).map((e:Row)=>String(e.exemplar_id??"")).filter((id:string)=>id&&id!=="0"));
+     while(job.from<job.end){
+       const to=Math.min(job.end,job.from+364*86400000);
+       show(`Ищу отправления. Страница ${job.pages+1}. Найдено: ${job.matches.length}.`);
+       const page=await request("/integrations/ozon/fbo-search",{since:new Date(job.from).toISOString(),until:new Date(to).toISOString(),offer_id:x.product.offer_id,cursor:job.cursor});
+       const next=page.cursor || "";
+       if(next && job.seen.includes(next)) throw new Error("Ozon повторил страницу FBO");
+       const found=new Map<string,Row>(job.matches.map((m:Row)=>[m.number,m]));
+       for(const m of page.matches)found.set(m.number,{...m,verdict:"Ожидает сверки"});
+       job.matches=[...found.values()];job.pages++;job.cursor=next;
+       if(next)job.seen=[...job.seen,next];else{job.from=to;job.seen=[];}
      }
-     const returnedIds = new Set((x.exemplars ?? []).map((entry:Row) => String(entry.exemplar_id ?? "")).filter((id:string) => id && id !== "0"));
-     const matches = [];
-     for (const candidate of found.values()) {
-       let verdict = "У возврата нет идентификатора экземпляра";
-       if (returnedIds.size) {
-         try {
-           const posting = await api("/integrations/ozon/diagnostic", {method:"POST",body:JSON.stringify({kind:"fbo",number:candidate.number})});
-           const ids: string[] = posting.exemplar_ids;
-           verdict = ids.some(id => returnedIds.has(id)) ? "Подтвержден тот же экземпляр" : ids.length ? "Среди переданных экземпляров совпадения нет" : "Происхождение неизвестно: в ответе FBO нет идентификатора экземпляра";
-         } catch (e) {
-           verdict = e instanceof Error ? `Проверка не выполнена: ${e.message}` : "Проверка не выполнена";
-         }
+     job.phase="verify";
+     while(job.checked<job.matches.length){
+       const i=job.checked, candidate=job.matches[i];
+       show(`Сверяю экземпляр ${i+1} из ${job.matches.length}.`);
+       let verdict="У возврата нет идентификатора экземпляра";
+       if(returnedIds.size){
+         const posting=await request("/integrations/ozon/diagnostic",{kind:"fbo",number:candidate.number});
+         const ids:string[]=posting.exemplar_ids;
+         verdict=ids.some(id=>returnedIds.has(id))?"Подтвержден тот же экземпляр":ids.length?"Совпадения экземпляра нет":"Происхождение неизвестно: в ответе FBO нет идентификатора экземпляра";
        }
-       matches.push({...candidate, verdict});
+       job.matches[i]={...candidate,verdict};job.checked++;
      }
-     setSearch({id:x.id,matches});
-   }catch(e){setError(e instanceof Error?e.message:"Ошибка поиска FBO");}finally{setBusy(false);}
+     job.phase="done";show(`Поиск завершен. Проверено страниц: ${job.pages}.`);
+   } catch(e){
+     show(controller.signal.aborted ? (controller.signal.reason==="timeout" ? "Ozon не ответил за 30 секунд. Можно продолжить." : "Поиск остановлен.") : (e instanceof Error?e.message:"Ошибка поиска FBO"));
+   } finally {active.current=null;setBusy(false);}
  }
  const details=(data:Row)=><details><summary>Технические данные</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:300,overflow:"auto"}}>{JSON.stringify(data,null,2)}</pre></details>;
  return <section className="delivery-extras"><h3>Проверка возвратов Ozon</h3><p className="muted">Загрузите возвраты, найдите Slim Pouch и нажмите «Проверить отправление». Учет не меняется. Поиск работает по загруженным страницам.</p>
@@ -61,7 +77,7 @@ export function OzonDiagnostic(){
  {x.posting_number&&["fbs","fbo"].includes(String(x.schema).toLowerCase())&&<button className="secondary" disabled={busy} onClick={()=>load(String(x.schema).toLowerCase(),x.posting_number)}>Проверить отправление</button>}
  <button className="secondary" disabled={busy || !x.product?.offer_id} onClick={()=>findFbo(x)}>Найти FBO после возврата</button>
  {!x.product?.offer_id && <small>Для поиска нужен артикул товара из ответа Ozon.</small>}
- {search && search.id===x.id&&<div aria-live="polite"><p>Найдено FBO-отправлений этого артикула: {search.matches.length}.</p>{search.matches.map((m:Row)=><div className="line-block" key={m.number}><b>{m.number} · {m.status}</b><p>{m.verdict}</p></div>)}<small>Историческая проверка. Суммы в продажи и прибыль не добавляются.</small></div>}
+ {search && search.id===x.id&&<div aria-live="polite"><p>{search.message}</p>{active.current ? <button className="secondary" onClick={()=>active.current?.abort()}>Остановить поиск</button> : !["invalid","done"].includes(search.phase) && <button className="secondary" disabled={busy} onClick={()=>findFbo(x,true)}>Продолжить поиск</button>}<p>Найдено FBO-отправлений этого артикула: {search.matches.length}.</p>{search.matches.map((m:Row)=><div className="line-block" key={m.number}><b>{m.number} · {m.status}</b><p>{m.verdict}</p></div>)}<small>Историческая проверка. Суммы в продажи и прибыль не добавляются.</small></div>}
  {details(x)}</article>})}
  {next!=null&&<button disabled={busy} className="secondary" onClick={()=>load("returns","",next)}>Загрузить еще 100 возвратов</button>}
  {orders.map(r=><article className="line-block" key={r.kind+r.number}><b>{r.kind.toUpperCase()} {r.number}</b><p>Статус Ozon: {r.data.result?.status??"не передан"}</p><p>{r.exemplar_ids.length?`Идентификаторов экземпляров: ${r.exemplar_ids.length}`:"Ozon не передал идентификаторы экземпляров"}</p>{details(r.data)}</article>)}
