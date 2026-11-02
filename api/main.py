@@ -1,6 +1,6 @@
 import os, json, hashlib, uuid
 from pathlib import Path
-from datetime import timedelta
+from datetime import datetime, timedelta
 from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -140,6 +140,22 @@ def ozon_preview(request: Request):
             raise HTTPException(403, "Проверка подключения доступна администратору")
     from api.adapters.ozon import catalog_preview
     return catalog_preview()
+
+
+class FboSearch(BaseModel):
+    since: datetime
+    until: datetime
+    offer_id: str = Field(min_length=1, max_length=500)
+    cursor: str = Field(default="", max_length=4096)
+
+
+@app.post("/api/integrations/ozon/fbo-search")
+def search_fbo(body: FboSearch, request: Request):
+    with Session() as db:
+        if auth.current(request, db).role != "admin":
+            raise HTTPException(403, "Диагностика доступна администратору")
+    from api.adapters.ozon import fbo_candidates
+    return fbo_candidates(body.since, body.until, body.offer_id, body.cursor)
 
 
 class OzonDiagnostic(BaseModel):

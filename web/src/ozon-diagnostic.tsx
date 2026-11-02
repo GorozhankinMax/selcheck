@@ -9,6 +9,26 @@ export function OzonDiagnostic(){
  if(type==="returns"){setReturns(old=>[...new Map([...(lastId?old:[]),...(r.data.returns??[])].map(x=>[String(x.id),x])).values()]);setNext(r.next_id??null);}
  else setOrders(old=>[r,...old.filter(x=>!(x.kind===r.kind&&x.number===r.number))]);
  }catch(e){setError(e instanceof Error?e.message:"Ошибка");}finally{setBusy(false);}}
+ const [search,setSearch]=useState<Row>();
+ async function findFbo(x:Row){
+   const start=Date.parse(x.logistic?.return_date);
+   if(!Number.isFinite(start)){setError("Ozon не передал дату возврата");return;}
+   const end=Date.now();
+   setSearch(undefined);setError("");setBusy(true);
+   const found=new Map<string,Row>();
+   try {
+     for(let from=start;from<end;){
+       const to=Math.min(end,from+364*86400000);let cursor="";const seen=new Set<string>();
+       do {
+         const page=await api("/integrations/ozon/fbo-search",{method:"POST",body:JSON.stringify({since:new Date(from).toISOString(),until:new Date(to).toISOString(),offer_id:x.product.offer_id,cursor})});
+         for(const m of page.matches) found.set(m.number,m);
+         cursor=page.cursor||"";if(cursor&&seen.has(cursor))throw new Error("Ozon повторил страницу FBO");seen.add(cursor);
+       }while(cursor);
+       from=to;
+     }
+     setSearch({id:x.id,matches:[...found.values()]});
+   }catch(e){setError(e instanceof Error?e.message:"Ошибка поиска FBO");}finally{setBusy(false);}
+ }
  const details=(data:Row)=><details><summary>Технические данные</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:300,overflow:"auto"}}>{JSON.stringify(data,null,2)}</pre></details>;
  return <section className="delivery-extras"><h3>Проверка возвратов Ozon</h3><p className="muted">Загрузите возвраты, найдите Slim Pouch и нажмите «Проверить отправление». Учет не меняется. Поиск работает по загруженным страницам.</p>
  <label>Что загрузить<select disabled={busy} value={kind} onChange={e=>setKind(e.target.value)}><option value="returns">Возвраты</option><option value="fbs">FBS по номеру</option><option value="fbo">FBO по номеру</option></select></label>
@@ -24,6 +44,8 @@ export function OzonDiagnostic(){
  <p>{ids.length?`Ozon передал идентификаторы экземпляров: ${ids.length}`:"Идентификатор экземпляра отсутствует — связь не подтверждена"}</p>
  {!!related.length&&<p className="notice">Совпадение экземпляра с загруженными отправлениями: {related.map(o=>o.number).join(", ")}. Совпадение с собственным заказом возврата не доказывает повторную продажу.</p>}
  {x.posting_number&&["fbs","fbo"].includes(String(x.schema).toLowerCase())&&<button className="secondary" disabled={busy} onClick={()=>load(String(x.schema).toLowerCase(),x.posting_number)}>Проверить отправление</button>}
+ {x.product?.offer_id && <button className="secondary" disabled={busy} onClick={()=>findFbo(x)}>Найти FBO после возврата</button>}
+ {search && search.id===x.id&&<div><p>Отправлений этого артикула после возврата: {search.matches.length}. Для сверки экземпляра откройте отправление.</p>{search.matches.map((m:Row)=><button className="secondary" key={m.number} disabled={busy} onClick={()=>load("fbo",m.number)}>{m.number} · {m.status}</button>)}</div>}
  {details(x)}</article>})}
  {next!=null&&<button disabled={busy} className="secondary" onClick={()=>load("returns","",next)}>Загрузить еще 100 возвратов</button>}
  {orders.map(r=><article className="line-block" key={r.kind+r.number}><b>{r.kind.toUpperCase()} {r.number}</b><p>Статус Ozon: {r.data.result?.status??"не передан"}</p><p>{r.exemplar_ids.length?`Идентификаторов экземпляров: ${r.exemplar_ids.length}`:"Ozon не передал идентификаторы экземпляров"}</p>{details(r.data)}</article>)}

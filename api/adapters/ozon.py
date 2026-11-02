@@ -51,7 +51,7 @@ def safe_diagnostic(value):
     allowed = {"result","returns","has_next","posting_number","order_number","order_id","status","schema",
         "id","source_id","clearing_id","return_clearing_id","exemplar_id","exemplars","product_exemplars",
         "products","product","sku","offer_id","product_id","name","quantity","price","currency_code",
-        "type","return_reason_name","in_process_at","created_at"}
+        "logistic","return_date","type","return_reason_name","in_process_at","created_at"}
     if isinstance(value, dict):
         return {k:safe_diagnostic(v) for k,v in value.items() if k in allowed}
     if isinstance(value, list):
@@ -93,3 +93,22 @@ def diagnose(kind, number="", last_id=0):
         next_id=None
     filtered=safe_diagnostic(raw)
     return {"kind":kind,"number":number,"data":filtered,"exemplar_ids":exemplar_ids(filtered),"next_id":next_id}
+
+
+def fbo_candidates(since, until, offer_id, cursor):
+    from datetime import timedelta
+    if since.tzinfo is None or until.tzinfo is None or not timedelta(0) < until-since <= timedelta(days=365):
+        raise HTTPException(422, "Некорректный период поиска FBO")
+    raw = diagnostic_request("/v3/posting/fbo/list", {
+        "filter": {"since": since.isoformat(), "to": until.isoformat()},
+        "limit": 100, "sort_dir": "asc", "cursor": cursor,
+    })
+    data = raw.get("result", raw)
+    if not isinstance(data, dict) or not isinstance(data.get("postings"), list):
+        raise HTTPException(502, "Неожиданный формат списка FBO")
+    matches = [{"number": p["posting_number"], "status": p.get("status"), "date": p.get("created_at")}
+               for p in data["postings"] if any(item.get("offer_id") == offer_id for item in p.get("products", []))]
+    nxt = data.get("cursor") if data.get("has_next", bool(data.get("cursor"))) else None
+    if nxt == cursor and nxt or data.get("has_next") and not nxt:
+        raise HTTPException(502, "Ozon не передал следующий курсор FBO")
+    return {"matches": matches, "cursor": nxt}
