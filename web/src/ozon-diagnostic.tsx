@@ -26,7 +26,22 @@ export function OzonDiagnostic(){
        }while(cursor);
        from=to;
      }
-     setSearch({id:x.id,matches:[...found.values()]});
+     const returnedIds = new Set((x.exemplars ?? []).map((entry:Row) => String(entry.exemplar_id ?? "")).filter((id:string) => id && id !== "0"));
+     const matches = [];
+     for (const candidate of found.values()) {
+       let verdict = "У возврата нет идентификатора экземпляра";
+       if (returnedIds.size) {
+         try {
+           const posting = await api("/integrations/ozon/diagnostic", {method:"POST",body:JSON.stringify({kind:"fbo",number:candidate.number})});
+           const ids: string[] = posting.exemplar_ids;
+           verdict = ids.some(id => returnedIds.has(id)) ? "Подтвержден тот же экземпляр" : ids.length ? "Среди переданных экземпляров совпадения нет" : "Происхождение неизвестно: в ответе FBO нет идентификатора экземпляра";
+         } catch (e) {
+           verdict = e instanceof Error ? `Проверка не выполнена: ${e.message}` : "Проверка не выполнена";
+         }
+       }
+       matches.push({...candidate, verdict});
+     }
+     setSearch({id:x.id,matches});
    }catch(e){setError(e instanceof Error?e.message:"Ошибка поиска FBO");}finally{setBusy(false);}
  }
  const details=(data:Row)=><details><summary>Технические данные</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:300,overflow:"auto"}}>{JSON.stringify(data,null,2)}</pre></details>;
@@ -46,7 +61,7 @@ export function OzonDiagnostic(){
  {x.posting_number&&["fbs","fbo"].includes(String(x.schema).toLowerCase())&&<button className="secondary" disabled={busy} onClick={()=>load(String(x.schema).toLowerCase(),x.posting_number)}>Проверить отправление</button>}
  <button className="secondary" disabled={busy || !x.product?.offer_id} onClick={()=>findFbo(x)}>Найти FBO после возврата</button>
  {!x.product?.offer_id && <small>Для поиска нужен артикул товара из ответа Ozon.</small>}
- {search && search.id===x.id&&<div><p>Отправлений этого артикула после возврата: {search.matches.length}. Для сверки экземпляра откройте отправление.</p>{search.matches.map((m:Row)=><button className="secondary" key={m.number} disabled={busy} onClick={()=>load("fbo",m.number)}>{m.number} · {m.status}</button>)}</div>}
+ {search && search.id===x.id&&<div aria-live="polite"><p>Найдено FBO-отправлений этого артикула: {search.matches.length}.</p>{search.matches.map((m:Row)=><div className="line-block" key={m.number}><b>{m.number} · {m.status}</b><p>{m.verdict}</p></div>)}<small>Историческая проверка. Суммы в продажи и прибыль не добавляются.</small></div>}
  {details(x)}</article>})}
  {next!=null&&<button disabled={busy} className="secondary" onClick={()=>load("returns","",next)}>Загрузить еще 100 возвратов</button>}
  {orders.map(r=><article className="line-block" key={r.kind+r.number}><b>{r.kind.toUpperCase()} {r.number}</b><p>Статус Ozon: {r.data.result?.status??"не передан"}</p><p>{r.exemplar_ids.length?`Идентификаторов экземпляров: ${r.exemplar_ids.length}`:"Ozon не передал идентификаторы экземпляров"}</p>{details(r.data)}</article>)}

@@ -70,3 +70,10 @@ def test_diagnostic_access(setup,monkeypatch):
     assert client.post(path,json={"kind":"returns"},headers=user).status_code==403
     assert client.post(path,json={"kind":"returns"},headers=admin).status_code==200
     assert client.post(path,json={"kind":"delete"},headers=admin).status_code==422
+
+
+def test_fbo_exemplar_outside_display_fields(monkeypatch):
+    monkeypatch.setattr(ozon, "diagnostic_request", lambda *_: {"result": {"posting_number": "1-2-3", "details_from_ozon": [{"exemplar_id": "951", "private": "hidden"}]}})
+    result = ozon.diagnose("fbo", "1-2-3")
+    assert result["exemplar_ids"] == ["951"]
+    assert result["data"] == {"result": {"posting_number": "1-2-3"}}

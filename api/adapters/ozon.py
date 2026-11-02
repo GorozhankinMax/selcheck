@@ -92,7 +92,7 @@ def diagnose(kind, number="", last_id=0):
             raise HTTPException(502,"Неожиданный формат отправления Ozon")
         next_id=None
     filtered=safe_diagnostic(raw)
-    return {"kind":kind,"number":number,"data":filtered,"exemplar_ids":exemplar_ids(filtered),"next_id":next_id}
+    return {"kind":kind,"number":number,"data":filtered,"exemplar_ids":exemplar_ids(raw),"next_id":next_id}
 
 
 def fbo_candidates(since, until, offer_id, cursor):
