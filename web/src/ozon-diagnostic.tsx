@@ -44,7 +44,8 @@ export function OzonDiagnostic(){
  <p>{ids.length?`Ozon передал идентификаторы экземпляров: ${ids.length}`:"Идентификатор экземпляра отсутствует — связь не подтверждена"}</p>
  {!!related.length&&<p className="notice">Совпадение экземпляра с загруженными отправлениями: {related.map(o=>o.number).join(", ")}. Совпадение с собственным заказом возврата не доказывает повторную продажу.</p>}
  {x.posting_number&&["fbs","fbo"].includes(String(x.schema).toLowerCase())&&<button className="secondary" disabled={busy} onClick={()=>load(String(x.schema).toLowerCase(),x.posting_number)}>Проверить отправление</button>}
- {x.product?.offer_id && <button className="secondary" disabled={busy} onClick={()=>findFbo(x)}>Найти FBO после возврата</button>}
+ <button className="secondary" disabled={busy || !x.product?.offer_id} onClick={()=>findFbo(x)}>Найти FBO после возврата</button>
+ {!x.product?.offer_id && <small>Для поиска нужен артикул товара из ответа Ozon.</small>}
  {search && search.id===x.id&&<div><p>Отправлений этого артикула после возврата: {search.matches.length}. Для сверки экземпляра откройте отправление.</p>{search.matches.map((m:Row)=><button className="secondary" key={m.number} disabled={busy} onClick={()=>load("fbo",m.number)}>{m.number} · {m.status}</button>)}</div>}
  {details(x)}</article>})}
  {next!=null&&<button disabled={busy} className="secondary" onClick={()=>load("returns","",next)}>Загрузить еще 100 возвратов</button>}
