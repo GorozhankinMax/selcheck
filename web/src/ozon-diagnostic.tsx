@@ -1,3 +1,4 @@
+import {PostingFinance} from "./ozon-finance";
 import {useEffect, useRef, useState} from "react";
 import {api,Row} from "./api";
 type SearchJob = {id:number; from:number; end:number; cursor:string; seen:string[]; pages:number; checked:number; matches:Row[]; phase:string; message?:string};
@@ -83,9 +84,9 @@ export function OzonDiagnostic(){
  <button className="secondary" disabled={busy || !x.product?.offer_id} onClick={()=>findFbo(x)}>Найти эту сумку в FBO</button>
  {!x.product?.offer_id && <small>Для поиска нужен артикул товара из ответа Ozon.</small>}
  {search && search.id===x.id&&<div aria-live="polite"><p>{search.message}</p>{active.current ? <button className="secondary" onClick={()=>active.current?.abort()}>Остановить поиск</button> : !["invalid","done"].includes(search.phase) && <button className="secondary" disabled={busy} onClick={()=>findFbo(x,true)}>Продолжить поиск</button>}<p>Проверено отправлений модели: {search.checked} из {search.matches.length}. Без идентификатора для сравнения: {search.matches.filter(m=>m.missingIds).length}.</p><b>Подтвержденные отправления этой сумки: {confirmed.length}</b>{search.phase==="done" && !confirmed.length && <p>По данным Ozon повторную отправку именно этой сумки подтвердить не удалось.</p>}{confirmed.map((m:Row)=><div className="line-block" key={m.number}><b>{m.number} · {m.status}</b><p>Совпал ID экземпляра: {m.matchedIds.join(", ")}</p></div>)}<small>Историческая проверка. Суммы в продажи и прибыль не добавляются.</small></div>}
- {details(x)}</article>})}
+ {x.posting_number && <PostingFinance posting={x.posting_number}/>} {details(x)}</article>})}
  {next!=null&&<button disabled={busy} className="secondary" onClick={()=>load("returns","",next)}>Загрузить еще 100 возвратов</button>}
- {orders.map(r=><article className="line-block" key={r.kind+r.number}><b>{r.kind.toUpperCase()} {r.number}</b><p>Статус Ozon: {r.data.result?.status??"не передан"}</p><p>{r.exemplar_ids.length?`Идентификаторов экземпляров: ${r.exemplar_ids.length}`:"Ozon не передал идентификаторы экземпляров"}</p>{details(r.data)}</article>)}
+ {orders.map(r=><article className="line-block" key={r.kind+r.number}><b>{r.kind.toUpperCase()} {r.number}</b><p>Статус Ozon: {r.data.result?.status??"не передан"}</p><p>{r.exemplar_ids.length?`Идентификаторов экземпляров: ${r.exemplar_ids.length}`:"Ozon не передал идентификаторы экземпляров"}</p><PostingFinance posting={r.number}/>{details(r.data)}</article>)}
  {(returns.length>0||orders.length>0)&&<button className="text-button" onClick={()=>{setReturns([]);setOrders([]);setNext(null);}}>Очистить просмотр</button>}
  </section>;
 }

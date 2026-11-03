@@ -77,3 +77,20 @@ def test_fbo_exemplar_outside_display_fields(monkeypatch):
     result = ozon.diagnose("fbo", "1-2-3")
     assert result["exemplar_ids"] == ["951"]
     assert result["data"] == {"result": {"posting_number": "1-2-3"}}
+
+
+def test_finance_preview_keeps_signed_amount_and_exact_posting(monkeypatch):
+    group = {"posting_number": "1-2-3", "accruals": [{"type_id": 12, "sku": 456,
+             "accrued": {"value": "-15.05", "currency_code": "RUB"}, "private": "secret"}]}
+    def request(path, body):
+        if path.endswith("/types"):
+            return {"accrual_types": [{"id": 12, "name": "Логистика"}]}
+        assert body == {"posting_numbers": ["1-2-3"]}
+        return {"posting_accruals": [group]}
+    monkeypatch.setattr(ozon, "diagnostic_request", request)
+    row, = ozon.diagnose("finance", "1-2-3")["rows"]
+    assert row["name"] == "Логистика" and row["accrued"]["value"] == "-15.05"
+    assert "private" not in row
+    group["posting_number"] = "1-2-4"
+    with pytest.raises(HTTPException):
+        ozon.diagnose("finance", "1-2-3")

@@ -74,6 +74,8 @@ def exemplar_ids(value):
 
 
 def diagnose(kind, number="", last_id=0):
+    if kind == "finance":
+        return posting_finance(number)
     if kind=="returns":
         raw=diagnostic_request("/v1/returns/list",{"filter":{},"limit":100,"last_id":last_id})
         entries=raw.get("returns")
@@ -93,6 +95,40 @@ def diagnose(kind, number="", last_id=0):
         next_id=None
     filtered=safe_diagnostic(raw)
     return {"kind":kind,"number":number,"data":filtered,"exemplar_ids":exemplar_ids(raw),"next_id":next_id}
+
+
+def posting_finance(number):
+    import re
+    if not re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+", number):
+        raise HTTPException(422, "Введите полный номер отправления Ozon")
+    raw = diagnostic_request("/v1/finance/accrual/postings", {"posting_numbers": [number]})
+    groups = raw.get("posting_accruals") if isinstance(raw, dict) else None
+    if not isinstance(groups, list):
+        raise HTTPException(502, "Неожиданный формат отчета Ozon")
+    rows = []
+    for group in groups:
+        if not isinstance(group, dict) or group.get("posting_number") != number:
+            raise HTTPException(502, "Номер в отчете Ozon отличается от запрошенного")
+        if not isinstance(group.get("accruals"), list):
+            raise HTTPException(502, "Ozon не передал список начислений")
+        for entry in group["accruals"]:
+            if not isinstance(entry, dict):
+                raise HTTPException(502, "Неожиданный формат строки начисления")
+            row = {k: entry.get(k) for k in ("sku", "type_id", "accrual_date", "quantity")}
+            for key in ("seller_price", "accrued"):
+                amount = entry.get(key)
+                if isinstance(amount, dict):
+                    row[key] = {k: amount.get(k) for k in ("value", "currency_code")}
+            rows.append(row)
+    if rows:
+        try:
+            types = diagnostic_request("/v1/finance/accrual/types", {})
+            names = {str(t["id"]): t.get("name") for t in types["accrual_types"]}
+        except (HTTPException, KeyError, TypeError):
+            names = {}
+        for row in rows:
+            row["name"] = names.get(str(row["type_id"]))
+    return {"number": number, "rows": rows}
 
 
 def fbo_candidates(since, until, offer_id, cursor):

@@ -1204,7 +1204,7 @@ export function SettingsView({ data, open, go }: ViewProps) {
         <p className="muted">
           Автоматическая загрузка заказов и финансов пока не включена.
         </p>
-        {data.user.role === "admin" && <OzonConnection />}
+        {data.user.role === "admin" && <OzonConnection products={data.products} settings={data.settings}/>}
         {data.mock_enabled && (
           <button className="secondary full" onClick={() => open("mock")}>
             Создать тестовый заказ

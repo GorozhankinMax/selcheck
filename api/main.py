@@ -18,6 +18,7 @@ app = FastAPI(title="SelCheck", version="0.1.0")
 COMMANDS = {
     "product.save": catalog.product,
     "settings.save": catalog.settings,
+    "ozon.opening.save": catalog.ozon_opening,
     "user.save": catalog.user_update,
     "shipment.create": shipments.create,
     "shipment.update": shipments.update,
@@ -94,7 +95,7 @@ def command(body: Action, request: Request):
         with Session.begin() as db:
             lock(db)
             user = auth.current(request, db)
-            if body.action in ["settings.save", "user.save"] and user.role != "admin":
+            if body.action in ["settings.save", "user.save", "ozon.opening.save"] and user.role != "admin":
                 raise HTTPException(403, "Нужны права администратора")
             old = db.get(Command, body.key)
             if old:
@@ -159,7 +160,7 @@ def search_fbo(body: FboSearch, request: Request):
 
 
 class OzonDiagnostic(BaseModel):
-    kind: str = Field(pattern="^(fbs|fbo|returns)$")
+    kind: str = Field(pattern="^(fbs|fbo|returns|finance)$")
     number: str = Field(default="", max_length=100, pattern="^[0-9-]*$")
     last_id: int = Field(default=0, ge=0)
 

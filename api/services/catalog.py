@@ -90,6 +90,25 @@ def product(db, user, p):
     return {"id": item.id}
 
 
+def ozon_opening(db, user, p):
+    import os
+    client = os.getenv("OZON_CLIENT_ID", "").strip()
+    product_id = integer(p["product_id"], 1)
+    if not client or not rows(db, OzonLink, client_id=client, product_id=product_id):
+        fail("Для товара нужна связь с текущим кабинетом Ozon")
+    key = f"ozon_opening_{client}_{product_id}"
+    value = {k: integer(p[k]) for k in ("fbs", "fbo")}
+    value["as_of"] = stamp(p["as_of"]).isoformat()
+    current = db.get(Setting, key)
+    before = current.value if current else None
+    if current:
+        current.value = value
+    else:
+        db.add(Setting(key=key, value=value))
+    audit(db, user, "settings", 0, key, before, value)
+    return value
+
+
 def settings(db, user, p):
     if user.role != "admin":
         fail("Нужны права администратора")
