@@ -255,7 +255,8 @@ def distribute(db, client, charges, day=""):
         if not ids:
             excluded += fee["minor"]
             continue
-        if len(selected) > 1 or (selected[0]["old"] and selected[0].get("first_return", "9999") <= day):
+        if len(selected) > 1 or (selected[0]["old"] and
+                                 (fee.get("quantity") != count or selected[0].get("first_return", "9999") <= day)):
             # Cannot assign one aggregate across different products at different prices.
             review.append(fee)
             continue

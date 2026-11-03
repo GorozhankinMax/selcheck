@@ -30,7 +30,8 @@ def test_cutover_late_fee_mixed_sale_and_old_fbo_return(setup, monkeypatch):
     events = [(stamp(e["date"]), kind, ref, e) for kind, ref, e in
               [(0,"old",old),(0,"mixed",mixed),(1,"r",ret),(0,"resale",resale)]]
     def charge(number, amount):
-        return {"number":number,"kind":"POSTING","skus":["99"],"minor":amount,"currency":"RUB"}
+        return {"number":number,"kind":"POSTING","skus":["99"],"minor":amount,"currency":"RUB",
+                "quantity":2 if number=="mixed" else 1}
     charges = [charge("old",-1500), charge("mixed",520000), charge("resale",260000)]
     monkeypatch.setattr(ozon_sync, "gather",lambda *args:(events,charges))
     ozon_sync.sync()
@@ -48,6 +49,9 @@ def test_cutover_late_fee_mixed_sale_and_old_fbo_return(setup, monkeypatch):
         assert entry["revenue"] - entry["fees"] == 250000
         assert entry["cost"] == 10000
         assert entry["profit"] == 250000 - 10000 - 18000
+        for quantity in (1, None):
+            net, outside, pending = ledger.distribute(db, "store", [{**charges[1],"quantity":quantity}])
+            assert not net and not outside and len(pending) == 1
 
 
 def test_day_snapshot_keeps_identical_rows_and_shared_costs_for_review(monkeypatch):
@@ -59,6 +63,23 @@ def test_day_snapshot_keeps_identical_rows_and_shared_costs_for_review(monkeypat
     monkeypatch.setattr(feed,"diagnostic_request",page)
     result = feed.daily("2026-11-03")
     assert [f["minor"] for f in result] == [-101,-101]
+
+
+def test_detail_quantity_requires_unique_matching_financial_row(monkeypatch):
+    day = "2026-10-15"
+    charge = {"kind":"POSTING","number":"12-34-1","type":7,"currency":"RUB","minor":-9900,"skus":["99"]}
+    detail = {"sku":99,"type_id":7,"accrual_date":day,"quantity":1,"accrued":{"currency":"RUB","amount":"-99.00"}}
+    details = [detail]
+    monkeypatch.setattr(ozon_sync.feed, "fetch", lambda *_: {"posting_accruals":[{"posting_number":"12-34-1","accruals":details}]})
+    def enriched():
+        f = dict(charge)
+        ozon_sync.confirm_mixed_quantities([f], day, {("12-34-1","99")})
+        return f.get("quantity")
+    assert enriched() == 1
+    detail["quantity"] = 2
+    assert enriched() == 2
+    details.append(dict(detail))
+    assert enriched() is None
 
 
 def test_reserved_sale_and_cancellation_restore_old_and_new_once(setup):

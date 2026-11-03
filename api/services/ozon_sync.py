@@ -1,7 +1,8 @@
 """Periodic Ozon importer. Network reads finish before acquiring the accounting lock."""
 import asyncio
 import logging
-from collections import defaultdict
+import re
+from collections import Counter, defaultdict
 from datetime import timedelta, date
 from threading import Lock
 from zoneinfo import ZoneInfo
@@ -15,6 +16,38 @@ from . import ozon_accounting as ledger
 gate = Lock()
 
 
+def confirm_mixed_quantities(charges, day, mixed):
+    """Enrich only unambiguous one-to-one matches. Daily totals remain authoritative."""
+    from decimal import Decimal
+    from api.services.common import money
+    targets = defaultdict(list)
+    for fee in charges:
+        if fee["kind"] == "POSTING" and len(fee["skus"]) == 1 and (fee["number"], fee["skus"][0]) in mixed:
+            targets[fee["number"]].append(fee)
+    for number, fees in targets.items():
+        raw = feed.fetch("/v1/finance/accrual/postings", {"posting_numbers":[number]})
+        details = defaultdict(list)
+        for group in raw["posting_accruals"]:
+            if group.get("posting_number") != number:
+                continue
+            for r in group["accruals"]:
+                accrued = r.get("accrued") or {}
+                if str(r.get("accrual_date"))[:10] != str(day) or accrued.get("amount") is None:
+                    continue
+                amount = Decimal(str(accrued["amount"]))
+                signed = money(abs(amount).normalize()) * (-1 if amount < 0 else 1)
+                key = (str(r.get("sku")), str(r.get("type_id")), accrued.get("currency"), signed)
+                details[key].append(r.get("quantity"))
+        def signature(f):
+            return (f["skus"][0], str(f["type"]), f["currency"], f["minor"])
+        counts = Counter(map(signature, fees))
+        for fee in fees:
+            key = signature(fee)
+            quantities = details[key]
+            if fee["type"] is not None and counts[key] == 1 and len(quantities) == 1 and isinstance(quantities[0], int):
+                fee["quantity"] = quantities[0]
+
+
 def gather(config, now, day, known):
     start = min(stamp(v["as_of"]) for v in config["opening"].values())
     postings = {p["number"]:p for p in feed.postings(start, now)}
@@ -23,7 +56,7 @@ def gather(config, now, day, known):
     originals = [(r["number"], r["scheme"]) for r in returns if r["offer"] in config["offers"]]
     originals.extend((r["number"], str(r["scheme"]).lower()) for r in charges if r["kind"] == "POSTING")
     for number, scheme in dict.fromkeys(originals):
-        if not number or number in postings or number in known:
+        if not re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+", str(number)) or number in postings or number in known:
             continue
         if scheme not in ("fbs", "fbo"):
             continue
@@ -33,6 +66,9 @@ def gather(config, now, day, known):
         if raw.get("posting_number") == number and ordered:
             postings[number] = {"number":number, "date":ordered, "scheme":scheme,
                                       "status":raw["status"], "items":raw["products"]}
+    multiple = {(p["number"], str(i["sku"])) for p in postings.values() for i in p["items"]
+                if i.get("offer_id") in config["offers"] and int(i["quantity"]) > 1}
+    confirm_mixed_quantities(charges, day, multiple)
     events = [(stamp(p["date"]), 0, p["number"], p) for p in postings.values()]
     events.extend((stamp(r["date"]), 1, r["id"], r) for r in returns)
     return sorted(events, key=lambda x:x[:3]), charges

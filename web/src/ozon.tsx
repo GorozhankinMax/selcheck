@@ -9,6 +9,22 @@ export function OzonConnection({products, settings}: {products:Row[], settings:R
   const [accounting,setAccounting]=useState<Row>();
   const [confirmed,setConfirmed]=useState(false);
   const [checks,setChecks]=useState<Row[]>([]);
+  const [example,setExample]=useState<Row>();
+  const [searchStatus,setSearchStatus]=useState("");
+  async function findExample() {
+    setBusy(true);setError("");setExample(undefined);
+    let checked=0;
+    try {
+      for(let window=0;window<13;window++){
+        setSearchStatus(`Проверяю период ${window+1} из 13. Просмотрено отправлений: ${checked}`);
+        const r=await api("/integrations/ozon/multi-unit?window="+window);
+        checked+=r.checked;
+        if(r.number){setExample(r);setSearchStatus("");return;}
+      }
+      setSearchStatus(`За 364 дня проверено отправлений: ${checked}. Пример с начислениями по связанному SKU не найден.`);
+    }catch(e){setError((e as Error).message);setSearchStatus("Поиск не завершен");}
+    finally{setBusy(false);}
+  }
   const statusPath = "/integrations/ozon/accounting";
   useEffect(()=>{
     let mounted=true;
@@ -39,7 +55,12 @@ export function OzonConnection({products, settings}: {products:Row[], settings:R
       {result.limited && <p className="muted">Предпросмотр ограничен первыми 100 товарами.</p>}
       <details><summary>Артикулы Ozon</summary>{result.items.map((i: Row)=><div className="detail-line" key={i.product_id}><span>{i.offer_id}</span><small>ID {i.product_id}</small></div>)}</details>
     </div>}
-    <section className="delivery-extras"><h3>Начисления по отправлению</h3><PostingFinance/></section>
+    <section className="delivery-extras"><h3>Начисления по отправлению</h3><PostingFinance/>
+      <button disabled={busy} onClick={findExample}>Найти продажу двух одинаковых товаров</button>
+      <p role="status">{searchStatus}</p>
+      {example && <article><b>{example.scheme.toUpperCase()} {example.number}</b><p>SKU {example.sku} · в отправлении {example.qty} шт.</p>
+        {example.rows.map((r:Row,i:number)=><p key={i}>{r.accrual_date} · {r.name || ("Тип "+r.type_id)} · количество {r.quantity ?? "не передано"} · {r.accrued?.value ?? "—"} {r.accrued?.currency_code}</p>)}</article>}
+    </section>
     <section className="delivery-extras"><h3>Старый остаток перед запуском</h3>
       <button disabled={busy} onClick={()=>update(async()=>setChecks((await api("/integrations/ozon/readiness",{method:"POST"})).checks))}>Проверить готовность API</button>
       {checks.map(c=><p key={c.name}>{c.name} · {c.result}</p>)}

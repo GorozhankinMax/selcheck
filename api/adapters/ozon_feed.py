@@ -60,6 +60,29 @@ def postings(start, end):
         start = stop
 
 
+def multi_unit_example(start, end, offers):
+    from collections import Counter
+    from .ozon import posting_finance
+    checked = 0
+    for post in postings(start, end):
+        checked += 1
+        if post["status"] != "delivered":
+            continue
+        counts = Counter()
+        for item in post["items"]:
+            if item["offer_id"] in offers and item["sku"]:
+                counts[str(item["sku"])] += integer(item["quantity"], 1)
+        for sku, qty in counts.items():
+            if qty < 2:
+                continue
+            report = posting_finance(post["number"])
+            matched = [r for r in report["rows"] if str(r["sku"]) == sku]
+            if matched:
+                return {"checked":checked, "number":post["number"], "scheme":post["scheme"],
+                        "sku":sku, "date":post["date"], "qty":qty, "rows":matched}
+    return {"checked":checked}
+
+
 def returns_since(start, end):
     body = {"filter": {}, "last_id": 0, "limit": 100}
     for r in pages("/v1/returns/list", body, "returns", "last_id", numeric=True):

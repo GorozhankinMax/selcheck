@@ -246,6 +246,19 @@ def ozon_readiness(request: Request):
     return {"checks":checks}
 
 
+@app.get("/api/integrations/ozon/multi-unit")
+def ozon_multi_unit(request: Request, window: int = 0):
+    from api.adapters.ozon_feed import multi_unit_example
+    with Session() as db:
+        if auth.current(request, db).role != "admin":
+            raise HTTPException(403, "Нужны права администратора")
+        offers = {link.offer_id for link in rows(db, OzonLink, client_id=ozon_accounting.client_id())}
+    if not 0 <= window < 13 or not offers:
+        raise HTTPException(422, "Для поиска нужны связанный товар и допустимый период")
+    end = stamp().replace(hour=0,minute=0,second=0,microsecond=0) + timedelta(days=1-28*window)
+    return multi_unit_example(end-timedelta(days=28), min(end,stamp()), offers)
+
+
 @app.post("/api/integrations/ozon/sync")
 def ozon_sync_now(request: Request):
     with Session() as db:
