@@ -39,6 +39,9 @@ def diagnostic_request(path, body):
         with httpx.Client(timeout=20) as client:
             response = client.post("https://api-seller.ozon.ru"+path,
                 headers={"Client-Id":client_id,"Api-Key":key},json=body)
+        if response.status_code == 429:
+            raise HTTPException(429, "Достигнут лимит запросов Ozon", headers={
+                "Retry-After":response.headers.get("Retry-After","3")})
         if response.status_code != 200:
             raise HTTPException(502, "Ozon: HTTP " + str(response.status_code) + ". Проверьте номер отправления и права API")
         return response.json()

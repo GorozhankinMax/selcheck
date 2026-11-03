@@ -9,16 +9,35 @@ from sqlalchemy.exc import IntegrityError
 from pydantic import BaseModel, Field
 from api.db.models import *
 from api.db.session import Session, lock
-from api.services import catalog, shipments, inventory, orders, finance, economics
+from api.services import catalog, shipments, inventory, orders, finance, economics, ozon_accounting, ozon_sync
 from api.services.common import *
 from api.adapters import mock
 from api import auth
 
-app = FastAPI(title="SelCheck", version="0.1.0")
+import asyncio
+from contextlib import asynccontextmanager, suppress
+
+
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(ozon_sync.worker())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(title="SelCheck", version="0.1.0", lifespan=lifespan)
 COMMANDS = {
     "product.save": catalog.product,
     "settings.save": catalog.settings,
     "ozon.opening.save": catalog.ozon_opening,
+    "ozon.start": ozon_accounting.start,
+    "ozon.return.resolve": ozon_accounting.resolve_return,
+    "ozon.fee.resolve": ozon_accounting.resolve_fee,
+    "ozon.cancel.resolve": ozon_accounting.resolve_cancel,
     "user.save": catalog.user_update,
     "shipment.create": shipments.create,
     "shipment.update": shipments.update,
@@ -95,7 +114,7 @@ def command(body: Action, request: Request):
         with Session.begin() as db:
             lock(db)
             user = auth.current(request, db)
-            if body.action in ["settings.save", "user.save", "ozon.opening.save"] and user.role != "admin":
+            if (body.action in ["settings.save", "user.save"] or body.action.startswith("ozon.")) and user.role != "admin":
                 raise HTTPException(403, "Нужны права администратора")
             old = db.get(Command, body.key)
             if old:
@@ -104,6 +123,10 @@ def command(body: Action, request: Request):
                 return old.result
             if body.action.startswith("mock.") and os.getenv("ENABLE_MOCK") != "true":
                 raise HTTPException(403, "Mock-режим отключен на сервере")
+            if body.action in ("order.buy", "order.cancel", "order.return", "order.ship", "finance.transaction", "payout.create"):
+                ids = body.payload.get("ids", [body.payload.get("id")])
+                if any(get(db, Order, oid).sync_source == "ozon" for oid in ids):
+                    fail("Эту операцию обновляет API Ozon")
             result = COMMANDS[body.action](db, user, body.payload)
             db.add(
                 Command(
@@ -170,8 +193,68 @@ def ozon_diagnostic(body: OzonDiagnostic, request: Request):
     with Session() as db:
         if auth.current(request, db).role != "admin":
             raise HTTPException(403, "Диагностика доступна администратору")
+        posting = ozon_accounting.record(db, ozon_accounting.client_id(), "posting", body.number) if body.kind == "finance" else None
+        origin = {sku: {"old": line["old"], "new": len(line["ids"]), "qty":line["qty"],
+                        "product":get(db, Product, line["pid"]).name if line["pid"] else None}
+                  for sku, line in posting.data["lines"].items()} if posting else {}
     from api.adapters.ozon import diagnose
-    return diagnose(body.kind, body.number, body.last_id)
+    result = diagnose(body.kind, body.number, body.last_id)
+    if body.kind == "finance":
+        result["origin"] = origin
+    return result
+
+
+@app.get("/api/integrations/ozon/accounting")
+def ozon_progress(request: Request):
+    with Session() as db:
+        if auth.current(request, db).role != "admin":
+            raise HTTPException(403, "Нужны права администратора")
+        client = ozon_accounting.client_id()
+        active = ozon_accounting.record(db, client, "control", "start")
+        progress = ozon_accounting.record(db, client, "control", "progress")
+        return {"active": bool(active), "progress": progress.data if progress else {},
+                "stock": {s.ref:s.data for s in rows(db, OzonRecord, client=client, kind="stock")},
+                "orders": [{"id":o.id, "label":o.external_order_id[len(client)+1:]}
+                           for o in db.scalars(select(Order).filter_by(sync_source="ozon").order_by(Order.id.desc()))
+                           if o.external_order_id.startswith(client+"/")] if progress and progress.data.get("pending") else [],
+                "error": get(db, Integration, ("ozon","orders")).error}
+
+
+@app.post("/api/integrations/ozon/readiness")
+def ozon_readiness(request: Request):
+    with Session() as db:
+        if auth.current(request, db).role != "admin":
+            raise HTTPException(403, "Нужны права администратора")
+    from api.adapters.ozon import diagnostic_request
+    now = stamp()
+    period = {"since": (now-timedelta(days=1)).isoformat(), "to":now.isoformat()}
+    probes = [
+        ("Заказы FBS", "/v4/posting/fbs/list", {"filter":period,"limit":1,"cursor":""}, "postings"),
+        ("Заказы FBO", "/v3/posting/fbo/list", {"filter":period,"limit":1,"cursor":""}, "postings"),
+        ("Возвраты", "/v1/returns/list", {"filter":{},"limit":1,"last_id":0}, "returns"),
+        ("Финансовый отчет", "/v1/finance/accrual/by-day", {"date":str((now-timedelta(days=1)).date()),"last_id":""}, "accruals"),
+    ]
+    checks = []
+    for name, path, body, field in probes:
+        try:
+            raw = diagnostic_request(path, body)
+            if not isinstance(raw.get("result", raw).get(field), list):
+                raise HTTPException(502, "Неожиданный формат ответа")
+            checks.append({"name":name, "result":"Доступ подтвержден"})
+        except HTTPException as error:
+            checks.append({"name":name, "result":error.detail})
+    return {"checks":checks}
+
+
+@app.post("/api/integrations/ozon/sync")
+def ozon_sync_now(request: Request):
+    with Session() as db:
+        if auth.current(request, db).role != "admin":
+            raise HTTPException(403, "Нужны права администратора")
+        if not ozon_accounting.record(db, ozon_accounting.client_id(), "control", "start"):
+            raise HTTPException(422, "Сначала подтвердите остатки и старт учета")
+    ozon_sync.sync()
+    return ozon_progress(request)
 
 
 @app.get("/api/state")
@@ -287,7 +370,7 @@ def state(
             "pending_payout_minor": sum(
                 o["actual_minor"] or 0
                 for o in oo
-                if o["internal_status"] == "BOUGHT" and not o["paid"]
+                  if o["internal_status"] == "BOUGHT" and not o["paid"] and o["sync_source"] != "ozon"
             ),
         }
 

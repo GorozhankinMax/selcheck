@@ -44,6 +44,9 @@ def product(db, user, p):
             fail("Товар Ozon выбран повторно")
         old = rows(db, OzonLink, product_id=item.id, client_id=client_id)
         if set(ids) != {x.external_id for x in old}:
+            control = db.get(OzonRecord, (client_id, "control", "start"))
+            if control and str(item.id) in control.data["opening"]:
+                fail("Для товара с запущенным учетом связи Ozon зафиксированы")
             if user.role != "admin":
                 fail("Связи Ozon изменяет администратор")
             from api.adapters.ozon import catalog_preview
@@ -94,6 +97,9 @@ def ozon_opening(db, user, p):
     import os
     client = os.getenv("OZON_CLIENT_ID", "").strip()
     product_id = integer(p["product_id"], 1)
+    active = db.get(OzonRecord, (client, "control", "start"))
+    if active and str(product_id) in active.data["opening"]:
+        fail("Стартовые остатки уже зафиксированы")
     if not client or not rows(db, OzonLink, client_id=client, product_id=product_id):
         fail("Для товара нужна связь с текущим кабинетом Ozon")
     key = f"ozon_opening_{client}_{product_id}"

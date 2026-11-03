@@ -25,6 +25,11 @@ export function PostingFinance({posting}: {posting?: string}) {
     <button className="secondary" disabled={busy || !number.trim()} onClick={load}>{busy ? "Загружаю отчет…" : "Показать начисления Ozon"}</button>
     {error && <p role="alert" className="error">{error}</p>}
     {result && <div aria-live="polite"><b>Отправление {result.number}</b>
+      {Object.entries(result.origin ?? {}).map(([sku, value])=>{
+        const line = value as Row;
+        return <p key={sku}>{line.product ?? "Товар вне учета"} · SKU {sku} ·
+          {line.product ? ` старых ${line.old}, из учетных партий ${line.new}` : ` ${line.qty} шт.`}</p>;
+      })}
       {result.rows.length === 0 && <p>Ozon вернул пустой список начислений.</p>}
       {result.rows.map((r:Row,i:number)=><article className="line-block" key={i}>
         <b>{r.name || (r.type_id != null ? "Тип операции № " + r.type_id : "Операция без названия")}</b>

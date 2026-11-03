@@ -1,0 +1,110 @@
+"""Read only the fields used by the accounting importer."""
+from datetime import timedelta
+from decimal import Decimal
+import time
+from fastapi import HTTPException
+from .ozon import diagnostic_request
+from api.services.common import stamp, integer, money
+
+
+def fetch(path, body):
+    for attempt in range(4):
+        try:
+            return diagnostic_request(path, body)
+        except HTTPException as exc:
+            if exc.status_code != 429 or attempt == 3:
+                raise
+            delay = (exc.headers or {}).get("Retry-After", "3")
+            if not delay.isdigit() or int(delay) > 60:
+                raise
+            time.sleep(max(int(delay), 2**attempt))
+
+
+def pages(path, body, field, cursor, *, numeric=False):
+    seen = set()
+    while True:
+        raw = fetch(path, body)
+        result = raw.get("result", raw)
+        items = result[field]
+        if not isinstance(items, list):
+            raise ValueError("Некорректный список Ozon")
+        yield from items
+        if not items and not result.get("has_next"):
+            break
+        nxt = items[-1]["id"] if numeric and items else result.get(cursor)
+        if not result.get("has_next", bool(nxt) if not numeric else False):
+            break
+        if not nxt or nxt in seen:
+            raise ValueError("Неполная страница Ozon")
+        seen.add(nxt)
+        body[cursor] = nxt
+
+
+def postings(start, end):
+    while start < end:
+        stop = min(start + timedelta(days=28), end)
+        for scheme, version in (("fbs", 4), ("fbo", 3)):
+            path = f"/v{version}/posting/{scheme}/list"
+            body = {"filter": {"since": start.isoformat(), "to": stop.isoformat()},
+                    "limit": 100, "cursor": ""}
+            for p in pages(path, body, "postings", "cursor"):
+                date = p.get("created_at") or p.get("in_process_at")
+                if not date or not p["posting_number"] or not p["products"]:
+                    raise ValueError("Неполное отправление Ozon")
+                yield {"number": p["posting_number"], "date": date, "scheme": scheme,
+                       "delivered_at": p.get("delivered_at"),
+                       "after_ship": (p.get("cancellation") or {}).get("cancelled_after_ship"),
+                       "status": p["status"], "items": [
+                           {k: i.get(k) for k in ("offer_id", "sku", "quantity", "price", "currency_code")}
+                           for i in p["products"]]}
+        start = stop
+
+
+def returns_since(start, end):
+    body = {"filter": {}, "last_id": 0, "limit": 100}
+    for r in pages("/v1/returns/list", body, "returns", "last_id", numeric=True):
+        logistic = r.get("logistic") or {}
+        date = logistic.get("final_moment") or logistic.get("return_date")
+        if not date or not start <= stamp(date) <= end:
+            continue
+        visual = (r.get("visual") or {}).get("status") or {}
+        name = str(visual.get("display_name") or "").lower()
+        # Arrival alone can also mean storage for handover or a defective item.
+        destination = {
+            "выставлен на продажу": "fbo", "возвращен в продажу": "fbo",
+            "возвращён в продажу": "fbo", "возвращен в сток": "fbo",
+        }.get(name) if logistic.get("final_moment") else None
+        product = r["product"]
+        yield {"id": str(r["id"]), "number": r["posting_number"], "sku": str(product["sku"]),
+               "offer": product.get("offer_id"), "qty": integer(product["quantity"], 1),
+               "date": date, "destination": destination, "label": name, "final": bool(logistic.get("final_moment")),
+               "scheme": str(r.get("schema", "")).lower()}
+
+
+def daily(day):
+    body = {"date": str(day), "last_id": ""}
+    result = []
+    for a in pages("/v1/finance/accrual/by-day", body, "accruals", "last_id"):
+        total = a["total_amount"]
+        value = Decimal(str(total["amount"]))
+        products = (a.get("posting") or {}).get("products", [])
+        skus = sorted({str(i["sku"]) for i in products if i.get("sku")})
+        fee = {"number": a.get("unit_number"), "kind": a.get("accrued_category"),
+                       "skus": skus, "minor": money(abs(value).normalize()) * (-1 if value < 0 else 1),
+                       "currency": total["currency"], "type": a.get("accrual_id"),
+                       "scheme": (a.get("posting") or {}).get("delivery_schema")}
+        # Accept product-level breakdown only when every subtotal reconciles to
+        # the authoritative signed daily amount. Never add child services twice.
+        parts = []
+        for product in products:
+            delivery = (product.get("delivery") or {}).get("total_accrued") or {}
+            if not product.get("sku") or delivery.get("currency") != fee["currency"] or product.get("commission"):
+                break
+            subtotal = Decimal(str(delivery["amount"]))
+            parts.append({**fee, "skus":[str(product["sku"])],
+                          "minor":money(abs(subtotal).normalize()) * (-1 if subtotal < 0 else 1)})
+        if parts and len(parts) == len(products) and sum(p["minor"] for p in parts) == fee["minor"]:
+            result.extend(parts)
+        else:
+            result.append(fee)
+    return result

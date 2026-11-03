@@ -1,0 +1,82 @@
+from datetime import timedelta
+from api.db.models import OzonLink, User, Order
+from api.services import ozon_accounting as ledger, ozon_sync, economics, inventory
+from api.services.common import rows, stamp
+from test_api import setup, cmd
+
+
+def test_cutover_late_fee_mixed_sale_and_old_fbo_return(setup, monkeypatch):
+    client, admin, member, sessions = setup
+    monkeypatch.setenv("OZON_CLIENT_ID", "store")
+    monkeypatch.setenv("OZON_API_KEY", "test")
+    monkeypatch.setattr(ozon_sync, "Session", sessions)
+    start = stamp()
+    with sessions.begin() as db:
+        db.add(OzonLink(product_id=1, client_id="store", external_id=555, offer_id="bag"))
+    draft = {"product_id":1, "as_of":start.isoformat(), "fbs":1, "fbo":0}
+    assert cmd(client, admin, "ozon.opening.save", draft).status_code == 200
+    assert cmd(client, member, "ozon.start", {}).status_code == 403
+    assert cmd(client, admin, "ozon.start", {}).status_code == 200
+    assert cmd(client, admin, "ozon.opening.save", draft).status_code == 422
+    def posting(number, date, scheme, qty):
+        return {"number":number, "date":date.isoformat(), "scheme":scheme,"status":"delivered",
+                "delivered_at":date.isoformat(),"items":[{"offer_id":"bag","sku":99,
+                "quantity":qty,"price":"3000.0000","currency_code":"RUB"}]}
+    old = posting("old", start-timedelta(days=2),"fbs",1)
+    mixed = posting("mixed", start,"fbs",2)
+    resale = posting("resale", start+timedelta(seconds=2),"fbo",1)
+    ret = {"id":"r","number":"old","offer":"bag","scheme":"fbs","date":start.isoformat(),
+           "qty":1,"sku":"99","destination":"fbo"}
+    events = [(stamp(e["date"]), kind, ref, e) for kind, ref, e in
+              [(0,"old",old),(0,"mixed",mixed),(1,"r",ret),(0,"resale",resale)]]
+    def charge(number, amount):
+        return {"number":number,"kind":"POSTING","skus":["99"],"minor":amount,"currency":"RUB"}
+    charges = [charge("old",-1500), charge("mixed",520000), charge("resale",260000)]
+    monkeypatch.setattr(ozon_sync, "gather",lambda *args:(events,charges))
+    ozon_sync.sync()
+    charges[1] = charge("mixed",500000)
+    ozon_sync.sync()
+    with sessions() as db:
+        order, = rows(db, Order)
+        assert order.internal_status == "BOUGHT"
+        assert inventory.stock(db,1)["available"] == 99
+        assert ledger.record(db,"store","stock",1).data == {"fbs":0,"fbo":0}
+        progress = ledger.record(db,"store","control","progress").data
+        assert progress["issues"] == [] and progress["pending"] == []
+        assert progress["excluded"] == 508500
+        entry, = economics.calculate(db)[0]
+        assert entry["revenue"] - entry["fees"] == 250000
+        assert entry["cost"] == 10000
+        assert entry["profit"] == 250000 - 10000 - 18000
+
+
+def test_day_snapshot_keeps_identical_rows_and_shared_costs_for_review(monkeypatch):
+    from api.adapters import ozon_feed as feed
+    def page(path, body):
+        fee = {"unit_number":"advert","accrued_category":"NON_ITEM",
+               "total_amount":{"amount":"-1.0100","currency":"RUB"}}
+        return {"accruals":[fee], "last_id":"2" if not body["last_id"] else ""}
+    monkeypatch.setattr(feed,"diagnostic_request",page)
+    result = feed.daily("2026-11-03")
+    assert [f["minor"] for f in result] == [-101,-101]
+
+
+def test_reserved_sale_and_cancellation_restore_old_and_new_once(setup):
+    _, _, _, sessions = setup
+    with sessions.begin() as db:
+        now = stamp()
+        config = {"offers":{"bag":1},"opening":{"1":{"as_of":now.isoformat()}}}
+        ledger.save(db,"store","stock",1,{"fbs":1,"fbo":0})
+        post = {"number":"cancel","date":now.isoformat(),"status":"awaiting_packaging",
+                "scheme":"fbs","items":[{"sku":99,"offer_id":"bag","quantity":2,
+                "price":"300.0000","currency_code":"RUB"}]}
+        user = rows(db,User)[0]
+        ledger.apply_post(db,user,"store",config,post)
+        assert inventory.stock(db,1)["RESERVED"] == 1
+        assert ledger.record(db,"store","stock",1).data["fbs"] == 0
+        post.update(status="cancelled",after_ship=False)
+        ledger.apply_post(db,user,"store",config,post)
+        ledger.apply_post(db,user,"store",config,post)
+        assert inventory.stock(db,1)["available"] == 100
+        assert ledger.record(db,"store","stock",1).data["fbs"] == 1
+        assert rows(db,Order)[0].internal_status == "CANCELLED"

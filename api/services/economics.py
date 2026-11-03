@@ -30,6 +30,16 @@ def calculate(db):
         alloc[a.order_item_id].append(a)
     for f in rows(db, FinancialTransaction):
         fees[f.order_id] += f.amount_minor
+    # Ozon daily reports already include all posting-level withholdings.
+    # Bridge gross sales to the signed net exactly once, including late refunds.
+    ozon_net = {}
+    for snapshot in rows(db, OzonRecord, kind="control", ref="net"):
+        ozon_net.update({int(oid): amount for oid, amount in snapshot.data.items()})
+    for o in orders:
+        if o.sync_source == "ozon":
+            gross = (o.actual_minor or 0) if o.internal_status == "BOUGHT" else 0
+            # No confirmed accrual means no contribution from proceeds yet.
+            fees[o.id] = gross - ozon_net[o.id] if o.id in ozon_net else 0
     # Allocate each batch budget across successful sales, losses and remaining units.
     # Stable IDs break equal-remainder ties; returned sales release their cost share.
     bought_ids = {o.id for o in orders if o.internal_status == "BOUGHT"}
@@ -60,7 +70,8 @@ def calculate(db):
         oi = items[o.id]
         weights = [i.price_minor * i.quantity or i.quantity for i in oi]
         bought = o.internal_status == "BOUGHT"
-        revenue = split(o.actual_minor or 0, weights) if bought else [0] * len(oi)
+        accrual_pending = o.sync_source == "ozon" and o.id not in ozon_net
+        revenue = split(o.actual_minor or 0, weights) if bought and not accrual_pending else [0] * len(oi)
         charges = split(abs(fees[o.id]), weights) if fees[o.id] else [0] * len(oi)
         tax_base = (
             o.tax_base_minor

@@ -298,6 +298,14 @@ class Integration(Base):
     error = Column(Text)
 
 
+class OzonRecord(Base):
+    __tablename__ = "ozon_records"
+    client = Column(String, primary_key=True)
+    kind = Column(String, primary_key=True)
+    ref = Column(String, primary_key=True)
+    data = Column(JSON, nullable=False)
+
+
 class Command(Base):
     __tablename__ = "commands"
     key = Column(String, primary_key=True)

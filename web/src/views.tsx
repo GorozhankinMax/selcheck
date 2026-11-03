@@ -938,6 +938,7 @@ export function OrderDetail({ data, id, open, act, go }: ViewProps) {
         )}
       </Card>
       <div className="action-grid">
+        {o.sync_source !== "ozon" && <>
         {o.internal_status === "RESERVED" && (
           <button
             className="primary"
@@ -1001,6 +1002,7 @@ export function OrderDetail({ data, id, open, act, go }: ViewProps) {
         <button className="secondary" onClick={() => open("fee", o)}>
           Расход площадки
         </button>
+        </>}
         <button className="secondary" onClick={() => go("order-history", o.id)}>
           История и FIFO
         </button>
@@ -1202,7 +1204,7 @@ export function SettingsView({ data, open, go }: ViewProps) {
           </div>
         ))}
         <p className="muted">
-          Автоматическая загрузка заказов и финансов пока не включена.
+          Учет Ozon запускается после подтверждения остатков.
         </p>
         {data.user.role === "admin" && <OzonConnection products={data.products} settings={data.settings}/>}
         {data.mock_enabled && (

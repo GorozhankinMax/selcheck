@@ -442,7 +442,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
   const accountOrders = data.orders.filter(
     (o) =>
       o.internal_status === "BOUGHT" &&
-      !o.paid &&
+      !o.paid && o.sync_source !== "ozon" &&
       o.account_id === Number(v.account_id),
   );
   return (
