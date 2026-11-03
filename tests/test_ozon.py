@@ -81,7 +81,7 @@ def test_fbo_exemplar_outside_display_fields(monkeypatch):
 
 def test_finance_preview_keeps_signed_amount_and_exact_posting(monkeypatch):
     group = {"posting_number": "1-2-3", "accruals": [{"type_id": 12, "sku": 456,
-             "accrued": {"value": "-15.05", "currency_code": "RUB"}, "private": "secret"}]}
+             "accrued": {"amount": "-15.05", "currency": "RUB"}, "private": "secret"}]}
     def request(path, body):
         if path.endswith("/types"):
             return {"accrual_types": [{"id": 12, "name": "Логистика"}]}

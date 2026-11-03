@@ -118,7 +118,8 @@ def posting_finance(number):
             for key in ("seller_price", "accrued"):
                 amount = entry.get(key)
                 if isinstance(amount, dict):
-                    row[key] = {k: amount.get(k) for k in ("value", "currency_code")}
+                    row[key] = {"value": amount.get("amount", amount.get("value")),
+                                "currency_code": amount.get("currency", amount.get("currency_code"))}
             rows.append(row)
     if rows:
         try:
