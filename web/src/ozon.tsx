@@ -91,10 +91,9 @@ export function OzonConnection({products, settings}: {products:Row[], settings:R
       <details><summary>Начисления для сверки · {accounting.progress.pending?.length || 0}</summary>
         {(accounting.progress.pending ?? []).map((f:Row)=><article key={f.ref}><p>{f.date} · {f.number || f.kind} · {f.minor/100} {f.currency}</p>
           {f.currency==="RUB" && <form onSubmit={e=>{e.preventDefault();const v=new FormData(e.currentTarget);
-            update(()=>command("ozon.fee.resolve",{ref:f.ref,amount:v.get("amount"),order_id:v.get("order")}));}}>
-            <label>Учетная продажа<select name="order"><option value="">Вне учета</option>{accounting.orders.map((o:Row)=><option key={o.id} value={o.id}>{o.label}</option>)}</select></label>
-            <label>Сумма для новой партии, ₽ (остаток вне учета)<input name="amount" type="number" min="0" step="0.01" max={Math.abs(f.minor)/100} required/></label>
-            <button disabled={busy}>Подтвердить распределение</button></form>}</article>)}</details>
+            update(()=>command("ozon.fee.resolve",{ref:f.ref,order_id:v.get("order")}));}}>
+            <label>Куда отнести всю строку<select name="order" required defaultValue=""><option value="" disabled>Выберите назначение</option><option value="outside">Вне учета</option>{accounting.orders.map((o:Row)=><option key={o.id} value={o.id}>{o.label}</option>)}</select></label>
+            <button disabled={busy}>Подтвердить строку</button></form>}</article>)}</details>
     </section>}
     <OzonDiagnostic/>
   </section>;

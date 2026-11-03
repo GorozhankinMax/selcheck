@@ -41,11 +41,27 @@ def confirm_mixed_quantities(charges, day, mixed):
         def signature(f):
             return (f["skus"][0], str(f["type"]), f["currency"], f["minor"])
         counts = Counter(map(signature, fees))
+        by_type = Counter(signature(f)[:3] for f in fees)
         for fee in fees:
             key = signature(fee)
             quantities = details[key]
+            # A daily total can cover several actual item rows. Preserve the
+            # reported amounts (and duplicates) only after exact reconciliation.
+            if fee["type"] is not None and by_type[key[:3]] == 1:
+                units = [(k[3], q) for k, values in details.items() if k[:3] == key[:3] for q in values]
+                if len(units) > 1 and all(q == 1 for _, q in units) and sum(v for v, _ in units) == fee["minor"]:
+                    fee["detail_amounts"] = [v for v, _ in units]
+                    continue
             if fee["type"] is not None and counts[key] == 1 and len(quantities) == 1 and isinstance(quantities[0], int):
                 fee["quantity"] = quantities[0]
+    individual = []
+    for fee in charges:
+        amounts = fee.pop("detail_amounts", None)
+        if amounts is None:
+            individual.append(fee)
+        else:
+            individual.extend({**fee, "quantity":1, "minor":amount} for amount in amounts)
+    charges[:] = individual
 
 
 def gather(config, now, day, known):

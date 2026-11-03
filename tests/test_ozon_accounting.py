@@ -43,12 +43,15 @@ def test_cutover_late_fee_mixed_sale_and_old_fbo_return(setup, monkeypatch):
         assert inventory.stock(db,1)["available"] == 99
         assert ledger.record(db,"store","stock",1).data == {"fbs":0,"fbo":0}
         progress = ledger.record(db,"store","control","progress").data
-        assert progress["issues"] == [] and progress["pending"] == []
-        assert progress["excluded"] == 508500
+        assert progress["issues"] == [] and [f["minor"] for f in progress["pending"]] == [500000]
+        assert progress["excluded"] == 258500
+        assert ledger.resolve_fee(db, rows(db,User)[0], {"ref":progress["pending"][0]["ref"],"order_id":order.id})["ok"]
+        new, excluded, pending = ledger.distribute(db,"store",charges,progress["pending"][0]["date"])
+        assert new[order.id] == 500000 and excluded == 258500 and not pending
         entry, = economics.calculate(db)[0]
-        assert entry["revenue"] - entry["fees"] == 250000
+        assert entry["revenue"] - entry["fees"] == 0
         assert entry["cost"] == 10000
-        assert entry["profit"] == 250000 - 10000 - 18000
+        assert entry["profit"] == -10000 - 18000
         for quantity in (1, None):
             net, outside, pending = ledger.distribute(db, "store", [{**charges[1],"quantity":quantity}])
             assert not net and not outside and len(pending) == 1
@@ -80,6 +83,11 @@ def test_detail_quantity_requires_unique_matching_financial_row(monkeypatch):
     assert enriched() == 2
     details.append(dict(detail))
     assert enriched() is None
+    details[0].update(quantity=1, accrued={"currency":"RUB","amount":"-45.00"})
+    details[1].update(quantity=1, accrued={"currency":"RUB","amount":"-54.00"})
+    charges = [dict(charge)]
+    ozon_sync.confirm_mixed_quantities(charges, day, {("12-34-1","99")})
+    assert [r["minor"] for r in charges] == [-4500, -5400]
 
 
 def test_reserved_sale_and_cancellation_restore_old_and_new_once(setup):

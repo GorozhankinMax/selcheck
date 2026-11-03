@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from api.db.models import Account, Allocation, Batch, Order, OrderItem, OzonLink, OzonRecord, Setting
 from . import inventory, orders
-from .common import fail, get, integer, money, rows, split, stamp
+from .common import fail, get, integer, money, rows, stamp
 
 
 def client_id():
@@ -239,10 +239,10 @@ def distribute(db, client, charges, day=""):
         if choice:
             if choice.data["outside"]:
                 excluded += fee["minor"]
+            elif len(choice.data["allocated"]) == 1 and list(choice.data["allocated"].values()) == [fee["minor"]]:
+                tracked[int(next(iter(choice.data["allocated"])))] += fee["minor"]
             else:
-                for oid, amount in choice.data["allocated"].items():
-                    tracked[int(oid)] += amount
-                excluded += fee["minor"] - sum(choice.data["allocated"].values())
+                review.append(fee)
             continue
         post = record(db, client, "posting", fee["number"]) if fee["number"] else None
         lines = post.data["lines"] if post and fee["kind"] == "POSTING" else {}
@@ -251,21 +251,13 @@ def distribute(db, client, charges, day=""):
             review.append(fee)
             continue
         ids = [i for line in selected for i in line["ids"]]
-        count = sum(line["qty"] for line in selected)
         if not ids:
             excluded += fee["minor"]
             continue
-        if len(selected) > 1 or (selected[0]["old"] and
-                                 (fee.get("quantity") != count or selected[0].get("first_return", "9999") <= day)):
-            # Cannot assign one aggregate across different products at different prices.
+        if len(selected) != 1 or selected[0]["qty"] != 1 or len(ids) != 1:
             review.append(fee)
             continue
-        weights = [1]*len(ids) + [count-len(ids)]
-        sign = -1 if fee["minor"] < 0 else 1
-        portions = split(abs(fee["minor"]), weights)
-        for oid, amount in zip(ids, portions):
-            tracked[oid] += sign * amount
-        excluded += sign * portions[-1]
+        tracked[ids[0]] += fee["minor"]
     return tracked, excluded, review
 
 
@@ -275,14 +267,15 @@ def resolve_fee(db, user, p):
     fee = next((r for r in progress.data["pending"] if r["ref"] == p["ref"]), None) if progress else None
     if not fee or fee["currency"] != "RUB":
         fail("Нет рублевой строки для распределения")
-    amount = money(p["amount"])
-    if amount > abs(fee["minor"]):
-        fail("Доля превышает сумму операции")
+    if "amount" in p:
+        fail("Обновите приложение и выберите назначение всей строки")
+    if "order_id" not in p:
+        fail("Выберите назначение начисления")
     allocated = {}
-    if amount:
+    if p["order_id"] != "outside":
         order = get(db, Order, integer(p["order_id"], 1))
         if order.sync_source != "ozon" or not order.external_order_id.startswith(client + "/"):
             fail("Выберите учетную продажу текущего кабинета Ozon")
-        allocated[str(order.id)] = amount if fee["minor"] >= 0 else -amount
-    save(db, client, "fee_choice", fee["ref"], {"allocated":allocated,"outside":not amount,"actor":user.id})
+        allocated[str(order.id)] = fee["minor"]
+    save(db, client, "fee_choice", fee["ref"], {"allocated":allocated,"outside":not allocated,"actor":user.id})
     return {"ok":True}
