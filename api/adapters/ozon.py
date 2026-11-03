@@ -1,5 +1,9 @@
 """Read-only connectivity and catalog preview. No accounting writes."""
 import os
+import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from math import ceil
 import httpx
 from fastapi import HTTPException
 
@@ -100,11 +104,36 @@ def diagnose(kind, number="", last_id=0):
     return {"kind":kind,"number":number,"data":filtered,"exemplar_ids":exemplar_ids(raw),"next_id":next_id}
 
 
+def _report_delay(header):
+    value = (header or "").strip()
+    if value.isascii() and value.isdigit() and len(value) <= 10:
+        return max(1, int(value))
+    try:
+        deadline = parsedate_to_datetime(value)
+        return max(1, ceil((deadline - datetime.now(timezone.utc)).total_seconds()))
+    except (ValueError, TypeError, OverflowError):
+        return 3
+
+
+def _posting_report(number):
+    for attempt in range(2):
+        try:
+            return diagnostic_request("/v1/finance/accrual/postings", {"posting_numbers": [number]})
+        except HTTPException as exc:
+            if exc.status_code != 429:
+                raise
+            delay = _report_delay((exc.headers or {}).get("Retry-After"))
+            if attempt or delay > 8:
+                raise HTTPException(429, f"Ozon временно ограничил запросы отчета. Повторите через {delay} сек.",
+                                    headers={"Retry-After": str(delay)}) from exc
+            time.sleep(delay)
+
+
 def posting_finance(number):
     import re
     if not re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+", number):
         raise HTTPException(422, "Введите полный номер отправления Ozon")
-    raw = diagnostic_request("/v1/finance/accrual/postings", {"posting_numbers": [number]})
+    raw = _posting_report(number)
     groups = raw.get("posting_accruals") if isinstance(raw, dict) else None
     if not isinstance(groups, list):
         raise HTTPException(502, "Неожиданный формат отчета Ozon")

@@ -94,3 +94,18 @@ def test_finance_preview_keeps_signed_amount_and_exact_posting(monkeypatch):
     group["posting_number"] = "1-2-4"
     with pytest.raises(HTTPException):
         ozon.diagnose("finance", "1-2-3")
+
+def test_posting_report_retries_short_limit_once(monkeypatch):
+    from api.adapters import ozon
+    from fastapi import HTTPException
+    responses = iter([HTTPException(429, headers={"Retry-After": "2"}), {"posting_accruals": []}])
+    def request(path, body):
+        result = next(responses)
+        if isinstance(result, HTTPException):
+            raise result
+        return result
+    waits = []
+    monkeypatch.setattr(ozon, "diagnostic_request", request)
+    monkeypatch.setattr(ozon.time, "sleep", waits.append)
+    assert ozon.posting_finance("1-2-3")["rows"] == []
+    assert waits == [2]
