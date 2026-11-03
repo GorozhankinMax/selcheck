@@ -1,6 +1,6 @@
 import os, json, hashlib, uuid
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import date as CalendarDate, datetime, timedelta
 from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -218,6 +218,32 @@ def ozon_progress(request: Request):
                            for o in db.scalars(select(Order).filter_by(sync_source="ozon").order_by(Order.id.desc()))
                            if o.external_order_id.startswith(client+"/")] if progress and progress.data.get("pending") else [],
                 "error": get(db, Integration, ("ozon","orders")).error}
+
+
+class OzonDailyCheck(BaseModel):
+    number: str = Field(pattern=r"^[0-9]+-[0-9]+-[0-9]+$", max_length=100)
+    sku: str = Field(pattern=r"^[0-9]+$", max_length=30)
+    day: CalendarDate
+
+
+@app.post("/api/integrations/ozon/daily-check")
+def ozon_daily_check(body: OzonDailyCheck, request: Request):
+    with Session() as db:
+        if auth.current(request, db).role != "admin":
+            raise HTTPException(403, "Диагностика доступна администратору")
+    from api.adapters.ozon_feed import daily
+    lines = {body.sku: {"qty": 1, "ids": [1]}}
+    short = body.number.rsplit("-", 1)[0]
+    matched = []
+    total = 0
+    for fee in daily(body.day):
+        if fee["number"] not in (body.number, short):
+            continue
+        included = fee["number"] == body.number and ozon_accounting.fee_target(fee, lines) == 1
+        if included:
+            total += fee["minor"]
+        matched.append({**fee, "included": included})
+    return {"rows": matched, "total_minor": total}
 
 
 @app.post("/api/integrations/ozon/readiness")

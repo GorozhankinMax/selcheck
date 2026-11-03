@@ -224,6 +224,21 @@ def resolve_cancel(db, user, p):
     return {"ok":True}
 
 
+def fee_target(fee, lines):
+    """One order id, 'outside', or None when the row needs review."""
+    if fee["currency"] != "RUB" or fee["kind"] != "POSTING":
+        return None
+    selected = [lines.get(s) for s in fee["skus"]] if fee["skus"] else list(lines.values())
+    if not selected or not all(selected):
+        return None
+    ids = [i for line in selected for i in line["ids"]]
+    if not ids:
+        return "outside"
+    if len(selected) == 1 and selected[0]["qty"] == 1 and len(ids) == 1:
+        return ids[0]
+    return None
+
+
 def distribute(db, client, charges, day=""):
     """Return actual net accrual per tracked order, excluded and unassigned totals."""
     tracked = defaultdict(int)
@@ -245,19 +260,13 @@ def distribute(db, client, charges, day=""):
                 review.append(fee)
             continue
         post = record(db, client, "posting", fee["number"]) if fee["number"] else None
-        lines = post.data["lines"] if post and fee["kind"] == "POSTING" else {}
-        selected = [lines.get(s) for s in fee["skus"]] if fee["skus"] else list(lines.values())
-        if fee["currency"] != "RUB" or not selected or not all(selected):
+        target = fee_target(fee, post.data["lines"] if post else {})
+        if target is None:
             review.append(fee)
-            continue
-        ids = [i for line in selected for i in line["ids"]]
-        if not ids:
+        elif target == "outside":
             excluded += fee["minor"]
-            continue
-        if len(selected) != 1 or selected[0]["qty"] != 1 or len(ids) != 1:
-            review.append(fee)
-            continue
-        tracked[ids[0]] += fee["minor"]
+        else:
+            tracked[target] += fee["minor"]
     return tracked, excluded, review
 
 

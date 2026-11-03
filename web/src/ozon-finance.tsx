@@ -1,5 +1,5 @@
 import {useState} from "react";
-import {api, command, iso, Row, today} from "./api";
+import {api, command, iso, rub, Row, today} from "./api";
 
 function amount(value?: Row) {
   if (value?.value == null) return "не передана";
@@ -38,7 +38,41 @@ export function PostingFinance({posting}: {posting?: string}) {
         {r.seller_price?.value != null && <small>Цена продавца · {amount(r.seller_price)}</small>}
       </article>)}
     </div>}
+    {number.trim() && <DailyCheck key={number.trim()} number={number.trim()} initial={result?.rows?.[0]}/>}
   </section>;
+}
+
+function DailyCheck({number, initial}: {number:string, initial?:Row}) {
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const [report,setReport] = useState<Row>();
+  return <details><summary>Сверить одну сумку с Excel</summary>
+    <p>Проверка по дате начисления для отправления с одной сумкой. Показывает, сколько попало бы в учет новой партии.</p>
+    <form key={String(initial?.sku ?? "")} onChange={()=>{setReport(undefined);setError("");}} onSubmit={async e=>{
+      e.preventDefault();
+      const data=new FormData(e.currentTarget);
+      setBusy(true);setError("");setReport(undefined);
+      try {
+        const r=await api("/integrations/ozon/daily-check",{method:"POST",body:JSON.stringify({
+          number, sku:data.get("sku"), day:data.get("day")
+        })});
+        setReport({...r,expected:Math.round(Number(data.get("expected"))*100)});
+      } catch(e){setError((e as Error).message);} finally{setBusy(false);}
+    }}>
+      <fieldset disabled={busy}>
+        <label>Дата начисления<input type="date" name="day" defaultValue={initial?.accrual_date?.slice(0,10)} required/></label>
+        <label>SKU Ozon<input name="sku" inputMode="numeric" pattern="[0-9]+" defaultValue={initial?.sku} required/></label>
+        <label>Итог в Excel за этот день, ₽<input name="expected" type="number" step="0.01" required/></label>
+        <button className="secondary">{busy ? "Запрашиваю начисления…" : "Сравнить с Excel"}</button>
+      </fieldset>
+    </form>
+    {error && <p role="alert">{error}</p>}
+    {report && <div role="status">
+      <p>В расчет попало: {rub(report.total_minor)} · Excel: {rub(report.expected)}</p>
+      <b>{!report.rows.some((r:Row)=>r.included) ? "Подтвержденных строк нет" : report.total_minor===report.expected ? "Итог совпал" : "Разница: "+rub(report.total_minor-report.expected)}</b>
+      {report.rows.map((r:Row,i:number)=><p key={i}>{r.number} · {r.type ?? r.kind} · {r.currency==="RUB" ? rub(r.minor) : (r.minor/100)+" "+r.currency} · {r.included ? "Учтено" : "На сверке"}</p>)}
+    </div>}
+  </details>;
 }
 
 export function OpeningDraft({product, saved}: {product:Row, saved?:Row}) {
