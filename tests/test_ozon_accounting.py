@@ -109,3 +109,13 @@ def test_reserved_sale_and_cancellation_restore_old_and_new_once(setup):
         assert inventory.stock(db,1)["available"] == 100
         assert ledger.record(db,"store","stock",1).data["fbs"] == 1
         assert rows(db,Order)[0].internal_status == "CANCELLED"
+
+def test_service_charge_uses_exact_posting_and_preserves_ambiguity():
+    from api.services.ozon_accounting import fee_target
+    fee = {"currency": "RUB", "kind": "SERVICE", "skus": [], "minor": -5641}
+    assert fee_target(fee, {"3536686590": {"qty": 1, "ids": [12]}}) == 12
+    assert fee_target(fee, {"3536686590": {"qty": 1, "ids": []}}) == "outside"
+    assert fee_target(fee, {}) is None
+    assert fee_target(fee, {"3536686590": {"qty": 2, "ids": [12, 13]}}) is None
+    fee["skus"] = ["other"]
+    assert fee_target(fee, {"3536686590": {"qty": 1, "ids": [12]}}) is None

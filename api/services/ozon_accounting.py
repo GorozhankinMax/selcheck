@@ -226,7 +226,10 @@ def resolve_cancel(db, user, p):
 
 def fee_target(fee, lines):
     """One order id, 'outside', or None when the row needs review."""
-    if fee["currency"] != "RUB" or fee["kind"] != "POSTING":
+    # A charge can refer to a posting even when Ozon classifies it as a
+    # separate service (for example acquiring). Callers match the complete
+    # posting number first; its items determine whether assignment is unique.
+    if fee["currency"] != "RUB":
         return None
     selected = [lines.get(s) for s in fee["skus"]] if fee["skus"] else list(lines.values())
     if not selected or not all(selected):
