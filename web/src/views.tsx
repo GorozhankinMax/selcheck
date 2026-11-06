@@ -1,4 +1,5 @@
 import { OzonConnection } from "./ozon";
+import { YandexConnection } from "./yandex";
 import { ShipmentDocuments } from "./shipment-documents";
 import { useEffect, useState, ReactNode } from "react";
 import {
@@ -1197,12 +1198,7 @@ export function SettingsView({ data, open, go }: ViewProps) {
       <Heading title="Настройки" sub={"Вы вошли как " + data.user.name} />
       <Card>
         <h2>Интеграции</h2>
-        {["Яндекс Маркет"].map((x) => (
-          <div className="detail-line" key={x}>
-            <b>{x}</b>
-            <span className="tag">Не подключено</span>
-          </div>
-        ))}
+        {data.user.role === "admin" && <YandexConnection/>}
         <p className="muted">
           Учет Ozon запускается после подтверждения остатков.
         </p>

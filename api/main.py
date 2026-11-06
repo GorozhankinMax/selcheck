@@ -182,6 +182,17 @@ def search_fbo(body: FboSearch, request: Request):
     return fbo_candidates(body.since, body.until, body.offer_id, body.cursor)
 
 
+@app.get("/api/integrations/yandex/preview")
+def yandex_preview(request: Request, business_id: int | None = None, page_token: str = ""):
+    with Session() as db:
+        if auth.current(request, db).role != "admin":
+            raise HTTPException(403, "Подключение доступно администратору")
+    if (business_id is not None and business_id < 1) or len(page_token) > 4096:
+        raise HTTPException(422, "Некорректный кабинет или страница")
+    from api.adapters.yandex import preview
+    return preview(business_id, page_token)
+
+
 class OzonDiagnostic(BaseModel):
     kind: str = Field(pattern="^(fbs|fbo|returns|finance)$")
     number: str = Field(default="", max_length=100, pattern="^[0-9-]*$")
