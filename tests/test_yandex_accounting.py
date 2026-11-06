@@ -1,0 +1,156 @@
+import io
+import json
+import zipfile
+from datetime import timedelta
+import pytest
+from api.db.models import YandexLink, YandexRecord, Order, User, OzonRecord
+from api.services import yandex_accounting as ledger, yandex_sync as sync, economics, inventory
+from api.services.ozon_accounting import apply_post, apply_return
+from api.services.common import rows, stamp
+from api.adapters import yandex_feed as feed, yandex_reports as reports
+from test_api import setup, cmd
+
+
+def prepare(setup, monkeypatch):
+    client,admin,member,sessions = setup
+    from api import yandex_routes
+    monkeypatch.setattr(yandex_routes,"Session",sessions)
+    monkeypatch.setattr(sync,"Session",sessions)
+    monkeypatch.setattr(feed,"shop",lambda _: {"campaign":10,"business":20,"model":"FBS","name":"Market"})
+    assert cmd(client,admin,"yandex.configure",{"campaign":10}).status_code==200
+    with sessions.begin() as db:
+        db.add(YandexLink(product_id=1,business_id=20,offer_id="bag"))
+        ledger.save(db,"yandex/10","control","checked",{"at":stamp().isoformat(),"recognized":True})
+    now=stamp()
+    assert cmd(client,admin,"yandex.opening.save",{"campaign":10,"product_id":1,"as_of":now.isoformat(),"fbs":1,"fbo":0}).status_code==200
+    assert cmd(client,member,"yandex.start",{"campaign":10,"confirmed":True}).status_code==403
+    assert cmd(client,admin,"yandex.start",{"campaign":10}).status_code==422
+    assert cmd(client,admin,"yandex.start",{"campaign":10,"confirmed":True}).status_code==200
+    return client,admin,sessions,now
+
+
+def post(number,when,qty=1,scheme="fbs"):
+    return {"number":number,"date":when.isoformat(),"scheme":scheme,"status":"delivered",
+            "items":[{"sku":"bag","offer_id":"bag","quantity":qty,"price":"1000","currency_code":"RUR"}]}
+
+
+def transaction(ref,number,amount,kind="Начисление"):
+    return {"transactionId":ref,"partnerId":10,"orderId":number,"shopSku":"bag","count":1,
+            "transactionSum":amount,"transactionType":kind,"transactionSource":"Платеж",
+            "transactionDate":"2026-11-06","paymentStatus":"Выплачен"}
+
+
+def test_cutover_idempotency_late_fees_and_return(setup,monkeypatch):
+    client,admin,sessions,now=prepare(setup,monkeypatch)
+    with sessions.begin() as db:
+        config=ledger.record(db,"yandex/10","control","start").data
+        user=rows(db,User)[0]
+        for p in [post("old",now-timedelta(days=2)),post("opening",now),post("new",now+timedelta(seconds=1))]:
+            apply_post(db,user,"yandex/10",config,p)
+            apply_post(db,user,"yandex/10",config,p)
+        orders=rows(db,Order)
+        assert len(orders)==1 and orders[0].sync_source=="yandex"
+        assert not rows(db,OzonRecord)
+        assert inventory.stock(db,1)["available"]==99
+        for t in [transaction("a","old","1000"),transaction("b","new","1000"),transaction("c","new","250","Удержание")]:
+            ledger.save(db,"yandex/10","transaction",t["transactionId"],t)
+        db.flush()
+        excluded,pending=sync.reconcile(db,"yandex/10",config)
+        assert excluded==100000 and not pending
+        db.flush()
+        entry,=economics.calculate(db)[0]
+        assert entry["revenue"]-entry["fees"]==75000
+        ledger.save(db,"yandex/10","transaction","c",transaction("c","new","270","Удержание"))
+        db.flush()
+        sync.reconcile(db,"yandex/10",config)
+        db.flush()
+        assert ledger.record(db,"yandex/10","control","net").data=={str(orders[0].id):73000}
+        ret={"id":"ret","number":"old","offer":"bag","sku":"bag","qty":1,
+             "date":(now+timedelta(seconds=2)).isoformat(),"destination":"fbo"}
+        apply_return(db,user,"yandex/10",config,ret)
+        apply_return(db,user,"yandex/10",config,ret)
+        apply_post(db,user,"yandex/10",config,post("resale",now+timedelta(seconds=3),scheme="fbo"))
+        assert len(rows(db,Order))==1
+        assert ledger.record(db,"yandex/10","stock",1).data=={"fbs":0,"fbo":0}
+    assert client.get("/api/integrations/yandex/accounting",headers=admin).json()["shops"][0]["active"]
+    assert cmd(client,admin,"order.return",{"id":orders[0].id,"destination":"OWN_WAREHOUSE"}).status_code==422
+
+
+def test_ambiguous_money_is_never_split(setup,monkeypatch):
+    _,_,sessions,now=prepare(setup,monkeypatch)
+    with sessions.begin() as db:
+        config=ledger.record(db,"yandex/10","control","start").data
+        apply_post(db,rows(db,User)[0],"yandex/10",config,post("mixed",now,2))
+        t=transaction("x","mixed","1900")
+        ledger.save(db,"yandex/10","transaction","x",t)
+        db.flush()
+        excluded,pending=sync.reconcile(db,"yandex/10",config)
+        assert not excluded and len(pending)==1
+        assert ledger.record(db,"yandex/10","control","net").data=={}
+
+
+def test_feed_reads_new_pagination_names_and_fails_on_cycle(monkeypatch):
+    calls=[]
+    def request(method,path,params,body):
+        calls.append(dict(params))
+        return {"result":{"orders":[{"id":1}],"paging":{"nextPageToken":"repeat"}}}
+    monkeypatch.setattr(feed,"request",request)
+    with pytest.raises(ValueError,match="повторил страницу"):
+        list(feed.postings(10,{"dateFrom":"2026-11-01"}))
+    assert calls[1]["pageToken"]=="repeat" and "page_token" not in calls[1]
+
+
+def test_report_archive_privacy_and_unknown_sign():
+    buffer=io.BytesIO()
+    with zipfile.ZipFile(buffer,"w") as z:
+        z.writestr("transaction_date.json",json.dumps([{**transaction("t","1","120"),"inn":"private"}]))
+    parsed=reports.parse_archive(buffer.getvalue())
+    assert "inn" not in parsed[0]
+    assert reports.charge(parsed[0])["minor"]==12000
+    assert reports.charge(transaction("t","1","20","Удержание"))["minor"]==-2000
+    with pytest.raises(ValueError):
+        reports.charge(transaction("t","1","-20","Удержание"))
+    with pytest.raises(ValueError):
+        reports.charge(transaction("t","1","20","Неизвестно"))
+
+
+def test_worker_no_effect_before_start_and_two_phase_report(setup,monkeypatch):
+    client,admin,sessions,now=prepare(setup,monkeypatch)
+    events=[post("opening",now),post("new",now+timedelta(seconds=1))]
+    monkeypatch.setattr(sync,"gather",lambda *a:(events,[],[]))
+    monkeypatch.setattr(reports,"generate",lambda *a:"job")
+    monkeypatch.setattr(reports,"collect",lambda *a:[transaction("t","new","800")])
+    sync.sync()
+    with sessions() as db:
+        assert ledger.record(db,"yandex/10","control","report").data["id"]=="job"
+        assert len(rows(db,Order))==1
+    sync.sync()
+    sync.sync()
+    sync.sync()
+    with sessions() as db:
+        assert len(rows(db,Order))==1
+        assert len(rows(db,YandexRecord,kind="transaction"))==1
+        net=ledger.record(db,"yandex/10","control","net").data
+        assert list(net.values())==[80000]
+
+
+def test_links_owned_and_locked_after_start(setup,monkeypatch):
+    client,admin,sessions,now=prepare(setup,monkeypatch)
+    with sessions.begin() as db:
+        from api.db.models import Product
+        with pytest.raises(ValueError,match="зафиксированы"):
+            ledger.links(db,rows(db,User)[0],db.get(Product,1),[])
+    assert client.get("/api/integrations/yandex/accounting").status_code==401
+
+
+def test_cancel_before_dispatch_never_requires_or_consumes_new_stock(setup,monkeypatch):
+    _,_,sessions,now=prepare(setup,monkeypatch)
+    with sessions.begin() as db:
+        config=ledger.record(db,"yandex/10","control","start").data
+        p={**post("cancelled",now,2),"status":"cancelled","after_ship":False}
+        apply_post(db,rows(db,User)[0],"yandex/10",config,p)
+        apply_post(db,rows(db,User)[0],"yandex/10",config,p)
+        order,=rows(db,Order)
+        assert order.internal_status=="CANCELLED" and order.shipped_at is None
+        assert inventory.stock(db,1)["available"]==100
+        assert ledger.record(db,"yandex/10","stock",1).data["fbs"]==1

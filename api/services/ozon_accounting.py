@@ -6,7 +6,7 @@ from collections import defaultdict
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
-from api.db.models import Account, Allocation, Batch, Order, OrderItem, OzonLink, OzonRecord, Setting
+from api.db.models import Account, Allocation, Batch, Movement, Order, OrderItem, OzonLink, OzonRecord, YandexRecord, Setting
 from . import inventory, orders
 from .common import fail, get, integer, money, rows, stamp
 
@@ -16,13 +16,15 @@ def client_id():
 
 
 def record(db, client, kind, ref):
-    return db.get(OzonRecord, (client, kind, str(ref)))
+    cls = YandexRecord if client.startswith("yandex/") else OzonRecord
+    return db.get(cls, (client, kind, str(ref)))
 
 
 def save(db, client, kind, ref, data):
     row = record(db, client, kind, ref)
     if row is None:
-        db.add(OzonRecord(client=client, kind=kind, ref=str(ref), data=data))
+        cls = YandexRecord if client.startswith("yandex/") else OzonRecord
+        db.add(cls(client=client, kind=kind, ref=str(ref), data=data))
     else:
         row.data = data
 
@@ -66,37 +68,57 @@ def adjust_old(db, client, pid, scheme, change):
 LOC = {"fbs": "OWN_WAREHOUSE", "fbo": "MARKETPLACE_WAREHOUSE"}
 
 
-def tracked_unit(db, user, account, client, post, pid, sku, index, price):
+def tracked_unit(db, user, account, client, post, pid, sku, index, price, source="ozon"):
     loc = LOC[post["scheme"]]
     external = f"{client}/{post['number']}/{sku}/{index}"
+    if source == "yandex" and post["status"] == "cancelled" and post.get("after_ship") is False:
+        # A cancellation before dispatch never consumed a physical unit, even
+        # when first observed after the warehouse has sold out.
+        order = Order(account_id=account.id, external_order_id=external, sync_source=source,
+            external_status=post["status"], external_created_at=stamp(post["date"]),
+            ordered_at=stamp(post["date"]), cancelled_at=stamp(),
+            original_minor=price, internal_status="CANCELLED")
+        db.add(order)
+        db.flush()
+        db.add(OrderItem(order_id=order.id,product_id=pid,quantity=1,price_minor=price))
+        return order.id
     if loc == "OWN_WAREHOUSE" and post["status"] in ("awaiting_packaging", "awaiting_deliver"):
         return orders.create(db, user, {"account_id":account.id, "external_order_id":external,
             "date":post["date"], "external_status":post["status"], "items":[{"product_id":pid,
-            "quantity":1, "price":str(Decimal(price)/100)}]}, source="ozon")["id"]
+            "quantity":1, "price":str(Decimal(price)/100)}]}, source=source)["id"]
     if loc == "OWN_WAREHOUSE" and inventory.stock(db, pid)["available"] < 1:
         fail("Недостаточно принятого товара на своем складе")
     batches = db.scalars(select(Batch).filter_by(product_id=pid).order_by(Batch.received_at, Batch.id))
+    def owned_balance(batch):
+        if source != "yandex" or loc != "MARKETPLACE_WAREHOUSE":
+            return inventory.balance(db, pid, loc, batch.id)
+        # The legacy inventory location is shared by marketplaces. Never let
+        # Yandex consume an Ozon return or an unidentified manual MP transfer.
+        return sum(m.quantity for m in db.scalars(select(Movement).join(Order, Movement.order_id == Order.id)
+            .where(Movement.product_id == pid, Movement.batch_id == batch.id,
+                   Movement.location == loc, Order.account_id == account.id, Order.sync_source == source)))
     batch = next((b for b in batches if stamp(b.received_at) <= stamp(post["date"]) and
-                  inventory.balance(db, pid, loc, b.id) > 0), None)
+                  owned_balance(b) > 0), None)
     if not batch:
         fail("Нет принятой партии на складе отправления")
     order = Order(account_id=account.id, external_order_id=external,
                   external_status=post["status"], external_created_at=stamp(post["date"]),
                   ordered_at=stamp(post["date"]), shipped_at=stamp(post["date"]),
-                  original_minor=price, sync_source="ozon", internal_status="DELIVERY")
+                  original_minor=price, sync_source=source, internal_status="DELIVERY")
     db.add(order)
     db.flush()
     item = OrderItem(order_id=order.id, product_id=pid, quantity=1, price_minor=price)
     db.add(item)
     db.flush()
     db.add(Allocation(order_item_id=item.id, batch_id=batch.id, quantity=1))
-    inventory.move(db, user, pid, loc, -1, "OZON_POSTING", batch.id, order.id)
-    inventory.move(db, user, pid, "CUSTOMER_DELIVERY", 1, "OZON_POSTING", batch.id, order.id)
+    inventory.move(db, user, pid, loc, -1, source.upper()+"_POSTING", batch.id, order.id)
+    inventory.move(db, user, pid, "CUSTOMER_DELIVERY", 1, source.upper()+"_POSTING", batch.id, order.id)
     return order.id
 
 
 def apply_post(db, user, client, config, post):
-    account = rows(db, Account, marketplace="ozon")[0]
+    source = config.get("source", "ozon")
+    account = get(db, Account, config["account_id"]) if config.get("account_id") else rows(db, Account, marketplace=source)[0]
     state = post["status"]
     number = post["number"]
     existing = record(db, client, "posting", number)
@@ -131,7 +153,7 @@ def apply_post(db, user, client, config, post):
                     fail("Неизвестная валюта цены товара")
                 for idx in range(qty - old):
                     price = money(Decimal(str(item["price"])).normalize())
-                    ids.append(tracked_unit(db, user, account, client, post, pid, sku, idx, price))
+                    ids.append(tracked_unit(db, user, account, client, post, pid, sku, idx, price, source))
                 adjust_old(db, client, pid, scheme, -old)
             line = {"pid": pid, "qty": qty, "old": old, "ids": ids, "returned_old": 0,
                     "before": bool(before), "released": False}

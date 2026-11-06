@@ -1,5 +1,6 @@
 import {useState} from "react";
-import {api, Row} from "./api";
+import {api, command, Row} from "./api";
+import {YandexAccounting} from "./yandex-accounting";
 
 export function YandexConnection() {
   const [shops,setShops] = useState<Row[]>();
@@ -9,6 +10,8 @@ export function YandexConnection() {
   const [next,setNext] = useState("");
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
+  const [refresh,setRefresh] = useState(0);
+  async function configure(campaign:number){setBusy(true);setError("");try{await command("yandex.configure",{campaign});setRefresh(n=>n+1);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   async function load(id?:number, cursor="") {
     setBusy(true);setError("");
     if(id && id!==business){setBusiness(id);setItems(undefined);setNext("");}
@@ -29,7 +32,7 @@ export function YandexConnection() {
   }
   return <section>
     <h3>Яндекс Маркет</h3>
-    <p className="muted">Проверка доступа и просмотр каталога. Автоматический учет продаж — следующий этап подключения.</p>
+    <p className="muted">Свяжите товары, проверьте финансовый отчет и подтвердите начало учета. Ключ используется только для чтения данных Маркета.</p>
     <button className="secondary full" disabled={busy} onClick={()=>load()}>{busy ? "Загружаю…" : "Проверить подключение Яндекса"}</button>
     {error && <p role="alert" className="error">{error}</p>}
     {shops && <div role="status"><p>Доступ подтвержден. Загружено магазинов: {shops.length}</p>
@@ -38,6 +41,7 @@ export function YandexConnection() {
         <small>Кабинет {s.business_name} · Магазин {s.id}</small>
         {s.availability && s.availability!=="AVAILABLE" && <p>Маркет ограничил API магазина: {s.availability}</p>}
         <button className="secondary" disabled={busy} onClick={()=>load(s.business_id)}>Показать каталог кабинета</button>
+        {["FBS","FBY"].includes(s.model)&&<button className="secondary" disabled={busy} onClick={()=>configure(s.id)}>Настроить учет магазина</button>}
       </div>)}
       {shopNext && <button disabled={busy} onClick={()=>load(undefined,shopNext)}>Еще магазины</button>}
     </div>}
@@ -46,5 +50,6 @@ export function YandexConnection() {
       {items.map(i=><div className="detail-line" key={i.offer_id}><div><b>{i.name || i.offer_id}</b><small>Артикул: {i.offer_id}{i.market_sku ? " · SKU "+i.market_sku : ""}</small></div></div>)}
       {next && <button disabled={busy} onClick={()=>load(business,next)}>Еще товары</button>}
     </details>}
+    <YandexAccounting refresh={refresh}/>
   </section>;
 }

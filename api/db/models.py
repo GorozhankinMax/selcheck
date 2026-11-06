@@ -330,3 +330,19 @@ class OzonLink(Row, Base):
     external_id = Column(BigInteger, nullable=False)
     offer_id = Column(String, nullable=False)
     __table_args__ = (UniqueConstraint("client_id", "external_id"),)
+
+
+class YandexLink(Row, Base):
+    __tablename__ = "yandex_product_links"
+    product_id = Column(ForeignKey("products.id"), nullable=False)
+    business_id = Column(BigInteger, nullable=False)
+    offer_id = Column(String(255), nullable=False)
+    __table_args__ = (UniqueConstraint("business_id", "offer_id"),)
+
+
+class YandexRecord(Base):
+    __tablename__ = "yandex_records"
+    client = Column(String, primary_key=True)
+    kind = Column(String, primary_key=True)
+    ref = Column(String, primary_key=True)
+    data = Column(JSON, nullable=False)

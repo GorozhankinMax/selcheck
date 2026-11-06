@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from pydantic import BaseModel, Field
 from api.db.models import *
 from api.db.session import Session, lock
-from api.services import catalog, shipments, inventory, orders, finance, economics, ozon_accounting, ozon_sync
+from api.services import catalog, shipments, inventory, orders, finance, economics, ozon_accounting, ozon_sync, yandex_accounting, yandex_sync
 from api.services.common import *
 from api.adapters import mock
 from api import auth
@@ -21,15 +21,21 @@ from contextlib import asynccontextmanager, suppress
 @asynccontextmanager
 async def lifespan(app):
     task = asyncio.create_task(ozon_sync.worker())
+    yandex_task = asyncio.create_task(yandex_sync.worker())
     try:
         yield
     finally:
         task.cancel()
+        yandex_task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+        with suppress(asyncio.CancelledError):
+            await yandex_task
 
 
 app = FastAPI(title="SelCheck", version="0.1.0", lifespan=lifespan)
+from api.yandex_routes import router as yandex_router
+app.include_router(yandex_router)
 COMMANDS = {
     "product.save": catalog.product,
     "settings.save": catalog.settings,
@@ -38,6 +44,10 @@ COMMANDS = {
     "ozon.return.resolve": ozon_accounting.resolve_return,
     "ozon.fee.resolve": ozon_accounting.resolve_fee,
     "ozon.cancel.resolve": ozon_accounting.resolve_cancel,
+    "yandex.configure": yandex_accounting.configure,
+    "yandex.opening.save": yandex_accounting.opening,
+    "yandex.start": yandex_accounting.start,
+    "yandex.resolve": yandex_accounting.resolve,
     "user.save": catalog.user_update,
     "shipment.create": shipments.create,
     "shipment.update": shipments.update,
@@ -114,7 +124,7 @@ def command(body: Action, request: Request):
         with Session.begin() as db:
             lock(db)
             user = auth.current(request, db)
-            if (body.action in ["settings.save", "user.save"] or body.action.startswith("ozon.")) and user.role != "admin":
+            if (body.action in ["settings.save", "user.save"] or body.action.startswith(("ozon.", "yandex."))) and user.role != "admin":
                 raise HTTPException(403, "Нужны права администратора")
             old = db.get(Command, body.key)
             if old:
@@ -125,8 +135,8 @@ def command(body: Action, request: Request):
                 raise HTTPException(403, "Mock-режим отключен на сервере")
             if body.action in ("order.buy", "order.cancel", "order.return", "order.ship", "finance.transaction", "payout.create"):
                 ids = body.payload.get("ids", [body.payload.get("id")])
-                if any(get(db, Order, oid).sync_source == "ozon" for oid in ids):
-                    fail("Эту операцию обновляет API Ozon")
+                if any(get(db, Order, oid).sync_source in ("ozon", "yandex") for oid in ids):
+                    fail("Эту операцию обновляет API маркетплейса")
             result = COMMANDS[body.action](db, user, body.payload)
             db.add(
                 Command(
@@ -353,6 +363,7 @@ def state(
         for p in rows(db, Product):
             data = serialize(p)
             data["ozon_links"] = [serialize(x) for x in rows(db, OzonLink, product_id=p.id, client_id=os.getenv("OZON_CLIENT_ID", "").strip())]
+            data["yandex_links"] = [serialize(x) for x in rows(db, YandexLink, product_id=p.id)]
             data["stock"] = inventory.stock(db, p.id)
             data["planning"] = economics.procurement(db, p)
             batches = []
@@ -420,7 +431,7 @@ def state(
             "pending_payout_minor": sum(
                 o["actual_minor"] or 0
                 for o in oo
-                  if o["internal_status"] == "BOUGHT" and not o["paid"] and o["sync_source"] != "ozon"
+                  if o["internal_status"] == "BOUGHT" and not o["paid"] and o["sync_source"] not in ("ozon", "yandex")
             ),
         }
 

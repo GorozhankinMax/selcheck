@@ -939,7 +939,7 @@ export function OrderDetail({ data, id, open, act, go }: ViewProps) {
         )}
       </Card>
       <div className="action-grid">
-        {o.sync_source !== "ozon" && <>
+        {!["ozon","yandex"].includes(o.sync_source) && <>
         {o.internal_status === "RESERVED" && (
           <button
             className="primary"

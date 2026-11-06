@@ -33,6 +33,9 @@ def product(db, user, p):
     item.active = bool(p.get("active", True))
     db.add(item)
     db.flush()
+    if "yandex_links" in p:
+        from .yandex_accounting import links
+        links(db, user, item, p["yandex_links"])
     if "ozon_links" in p:
         import os
         client_id = os.getenv("OZON_CLIENT_ID", "").strip()

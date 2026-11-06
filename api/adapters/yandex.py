@@ -4,7 +4,7 @@ import httpx
 from fastapi import HTTPException
 
 
-def request(method, path, params):
+def request(method, path, params=None, body=None):
     key = os.getenv("YANDEX_API_KEY", "").strip()
     if not key:
         raise HTTPException(503, "В Railway не заполнена YANDEX_API_KEY")
@@ -12,7 +12,7 @@ def request(method, path, params):
         with httpx.Client(timeout=20) as client:
             response = client.request(method, "https://api.partner.market.yandex.ru" + path,
                                       headers={"Api-Key": key}, params=params,
-                                      json={} if method == "POST" else None)
+                                      json=(body or {}) if method == "POST" else None)
         if response.status_code in (401, 403):
             raise HTTPException(502, "Яндекс Маркет отклонил доступ. Проверьте токен и право просмотра данных")
         if response.status_code in (420, 429):

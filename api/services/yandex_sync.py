@@ -1,0 +1,214 @@
+"""Restart-safe polling and independent report generation/download phases."""
+import asyncio
+import logging
+from collections import defaultdict
+from datetime import timedelta, date
+from threading import Lock
+from zoneinfo import ZoneInfo
+from fastapi import HTTPException
+from api.adapters import yandex_feed as feed, yandex_reports as reports
+from api.db.models import YandexRecord, User, Integration
+from api.db.session import Session, lock
+from . import ozon_accounting as ledger
+from .common import rows, get, stamp, fail
+
+gate = Lock()
+TZ = ZoneInfo("Europe/Moscow")
+
+
+def gather(config, since, until, known, financial_numbers=()):
+    # Window by update date catches late changes to older orders too.
+    raw = list(feed.postings(config["campaign"], {"updateFrom":since,"updateTo":until}))
+    returns = list(feed.returns(config["campaign"],since,until))
+    found = {str(r["id"]):r for r in raw if not r.get("fake")}
+    missing = ({r["number"] for r in returns} | set(financial_numbers)) - set(found) - known
+    for number in missing:
+        for r in feed.postings(config["campaign"],{"orders":[int(number)]}):
+            if str(r["id"]) == number and not r.get("fake"):
+                found[number] = r
+    # Statistics expose only a calendar date; get exact order creation timestamps.
+    exact = {}
+    ids = [int(n) for n in found]
+    for offset in range(0,len(ids),50):
+        for r in feed.pages("POST",f"/v1/businesses/{config['business']}/orders","orders",{"limit":50},
+                {"campaignIds":[config["campaign"]],"orderIds":ids[offset:offset+50],"fake":False}):
+            if r["campaignId"] == config["campaign"]:
+                exact[str(r["id"])] = r["creationDate"]
+    posts, errors = [], []
+    for number,r in found.items():
+        try:
+            if number not in exact:
+                fail("Яндекс не вернул точное время заказа")
+            p = feed.post({**r,"creationDate":exact[number]}, config["model"])
+            posts.append(p)
+        except (ValueError,KeyError,TypeError) as e:
+            errors.append({"ref":number,"message":str(e) if isinstance(e,ValueError) else "Не распознан заказ Яндекса",
+                           "offers":[i.get("shopSku") for i in r.get("items",[])]})
+    return posts,returns,errors
+
+
+def reconcile(db, client, config):
+    net, pending, excluded = defaultdict(int), [], 0
+    for row in rows(db,YandexRecord,client=client,kind="transaction"):
+        raw = row.data
+        try:
+            fee = {**reports.charge(raw),"ref":row.ref}
+        except (ValueError,KeyError,TypeError):
+            pending.append({"ref":row.ref,"number":str(raw.get("orderId") or ""),"label":raw.get("transactionSource"),
+                            "message":"Не распознаны тип или сумма транзакции","minor":None})
+            continue
+        choice = ledger.record(db,client,"fee_choice",row.ref)
+        post = ledger.record(db,client,"posting",fee["number"])
+        target = ledger.fee_target(fee,post.data["lines"] if post else {})
+        if choice and choice.data["minor"] == fee["minor"]:
+            target = choice.data["target"]
+        if target == "outside":
+            excluded += fee["minor"]
+        elif isinstance(target,int):
+            net[str(target)] += fee["minor"]
+        else:
+            pending.append({**fee,"message":"Нет однозначной связи с одной учетной единицей"})
+    ledger.save(db,client,"control","net",dict(net))
+    return excluded,pending
+
+
+def tick(client):
+    with Session() as db:
+        active = ledger.record(db,client,"control","start")
+        if not active:
+            return
+        config = active.data
+        progress = ledger.record(db,client,"control","progress")
+        progress = progress.data if progress else {}
+        job = ledger.record(db,client,"control","report")
+        job = job.data if job else None
+        known = {r.ref for r in rows(db,YandexRecord,client=client,kind="event_post")}
+    now = stamp()
+    today = now.astimezone(TZ).date()
+    first = min(stamp(v["as_of"]).astimezone(TZ).date() for v in config["opening"].values())
+    since = date.fromisoformat(progress.get("cursor",str(first)))
+    until = min(since+timedelta(days=27),today)
+    charges = None
+    if job:
+        charges = reports.collect(job["id"])
+    else:
+        report_start = date.fromisoformat(progress.get("report_cursor",str(first)))
+        report_end = min(report_start+timedelta(days=27),today)
+        job = {"id":reports.generate(config,str(report_start),str(report_end)),
+               "from":str(report_start),"to":str(report_end)}
+    numbers = {str(r["orderId"]) for r in (charges or []) if r.get("orderId") and str(r["orderId"]).isdigit()}
+    posts,returns,errors = gather(config,str(since),str(until),known,numbers)
+    if progress.get("caught_up") and until < today-timedelta(days=1):
+        live_posts,live_returns,live_errors = gather(config,str(today-timedelta(days=1)),str(today),known)
+        posts = list({p["number"]:p for p in posts+live_posts}.values())
+        returns = list({r["id"]:r for r in returns+live_returns}.values())
+        errors = list({e["ref"]:e for e in errors+live_errors}.values())
+    with Session.begin() as db:
+        lock(db)
+        current = ledger.record(db,client,"control","progress")
+        if (current.data if current else {}) != progress:
+            return
+        user = get(db,User,config["actor"])
+        for p in posts:
+            ledger.save(db,client,"event_post",p["number"],p)
+            previous_error = ledger.record(db,client,"event_error",p["number"])
+            if previous_error:
+                db.delete(previous_error)
+        for r in returns:
+            ledger.save(db,client,"event_return",r["id"],r)
+        for e in errors:
+            ledger.save(db,client,"event_error",e["ref"],e)
+        db.flush()
+        issues = [r.data for r in rows(db,YandexRecord,client=client,kind="event_error")]
+        blocked = {config["offers"].get(o) for e in issues for o in e.get("offers",[])} - {None}
+        events = [(stamp(r.data["date"]),0,r.ref,r.data) for r in rows(db,YandexRecord,client=client,kind="event_post")]
+        for r in rows(db,YandexRecord,client=client,kind="event_return"):
+            decision = ledger.record(db,client,"decision",r.ref)
+            event = {**r.data,**decision.data,"final":True} if decision else r.data
+            events.append((stamp(event["date"]),1,r.ref,event))
+        for _,kind,ref,event in sorted(events,key=lambda e:e[:3]):
+            pids = ({config["offers"].get(i["offer_id"]) for i in event["items"]} if not kind else
+                    {config["offers"].get(event["offer"])}) - {None}
+            if kind and not pids:
+                continue
+            if kind and ledger.record(db,client,"returned",ref):
+                continue
+            if pids & blocked:
+                issues.append({"ref":ref,"message":"Ожидает сверки более ранней операции"})
+                continue
+            try:
+                with db.begin_nested():
+                    if kind:
+                        if not event["final"]:
+                            fail("Возврат ожидает подтверждения места приема и пригодности")
+                        ledger.apply_return(db,user,client,config,event)
+                    else:
+                        ledger.apply_post(db,user,client,config,event)
+            except ValueError as e:
+                blocked.update(pids)
+                issues.append({"ref":ref,"number":event.get("number"),"return":bool(kind),"message":str(e)})
+        report_cursor = progress.get("report_cursor",str(first))
+        if charges is not None:
+            seen = {}
+            for r in charges:
+                if str(r.get("partnerId")) != str(config["campaign"]):
+                    fail("Отчет содержит строки другого магазина")
+                ref = str(r.get("transactionId") or "")
+                if not ref:
+                    fail("В финансовом отчете нет ID транзакции")
+                if ref in seen and seen[ref] != r:
+                    fail("Несколько различных строк с одним ID транзакции: нужна проверка отчета")
+                seen[ref] = r
+            for ref,r in seen.items():
+                ledger.save(db,client,"transaction",ref,r)
+            end = date.fromisoformat(job["to"])
+            report_cursor = str(first if end >= today else end+timedelta(days=1))
+            old = ledger.record(db,client,"control","report")
+            if old:
+                db.delete(old)
+        else:
+            ledger.save(db,client,"control","report",job)
+        db.flush()
+        excluded,pending = reconcile(db,client,config)
+        # Catch up, then revisit the full history in bounded windows, including late corrections.
+        cursor = first if until >= today else until+timedelta(days=1)
+        ledger.save(db,client,"control","progress",{"at":now.isoformat(),"cursor":str(cursor),
+            "caught_up":progress.get("caught_up") or until >= today,
+            "report_cursor":report_cursor,"issues":issues,"pending":pending,"excluded":excluded,
+            "report_waiting":charges is None,"error":None})
+        for process in ("orders","finance"):
+            state = get(db,Integration,("yandex",process))
+            state.status = "CONNECTED"
+            state.last_synced_at = now
+            state.error = None
+
+
+def sync():
+    if not gate.acquire(blocking=False):
+        return
+    try:
+        with Session() as db:
+            clients = [r.client for r in rows(db,YandexRecord,kind="control",ref="start")]
+        for client in clients:
+            try:
+                tick(client)
+            except Exception as e:
+                logging.getLogger(__name__).warning("Yandex sync failed (%s)",type(e).__name__)
+                message = e.detail if isinstance(e,HTTPException) else str(e) if isinstance(e,ValueError) else "Ошибка обработки ответа Яндекса"
+                with Session.begin() as db:
+                    lock(db)
+                    previous = ledger.record(db,client,"control","progress")
+                    ledger.save(db,client,"control","progress",{**(previous.data if previous else {}),"error":message})
+                    state = get(db,Integration,("yandex","orders"))
+                    state.status,state.error = "ERROR",message
+    finally:
+        gate.release()
+
+
+async def worker():
+    while True:
+        try:
+            await asyncio.to_thread(sync)
+        except Exception:
+            logging.getLogger(__name__).warning("Yandex worker failed")
+        await asyncio.sleep(300)

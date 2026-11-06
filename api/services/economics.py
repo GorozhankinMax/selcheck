@@ -35,8 +35,10 @@ def calculate(db):
     ozon_net = {}
     for snapshot in rows(db, OzonRecord, kind="control", ref="net"):
         ozon_net.update({int(oid): amount for oid, amount in snapshot.data.items()})
+    for snapshot in rows(db, YandexRecord, kind="control", ref="net"):
+        ozon_net.update({int(oid): amount for oid, amount in snapshot.data.items()})
     for o in orders:
-        if o.sync_source == "ozon":
+        if o.sync_source in ("ozon", "yandex"):
             gross = (o.actual_minor or 0) if o.internal_status == "BOUGHT" else 0
             # No confirmed accrual means no contribution from proceeds yet.
             fees[o.id] = gross - ozon_net[o.id] if o.id in ozon_net else 0
@@ -70,7 +72,7 @@ def calculate(db):
         oi = items[o.id]
         weights = [i.price_minor * i.quantity or i.quantity for i in oi]
         bought = o.internal_status == "BOUGHT"
-        accrual_pending = o.sync_source == "ozon" and o.id not in ozon_net
+        accrual_pending = o.sync_source in ("ozon", "yandex") and o.id not in ozon_net
         revenue = split(o.actual_minor or 0, weights) if bought and not accrual_pending else [0] * len(oi)
         charges = split(abs(fees[o.id]), weights) if fees[o.id] else [0] * len(oi)
         tax_base = (
