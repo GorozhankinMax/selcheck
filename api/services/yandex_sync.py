@@ -14,6 +14,33 @@ from .common import rows, get, stamp, fail
 
 gate = Lock()
 TZ = ZoneInfo("Europe/Moscow")
+points_gate = Lock()
+
+
+def points_tick(business, month):
+    if not points_gate.acquire(blocking=False):
+        raise HTTPException(409,"Отчет баллов уже проверяется")
+    try:
+        client=f"yandex-business/{business}"
+        with Session() as db:
+            saved=ledger.record(db,client,"points_job",month)
+            job=saved.data if saved else None
+        if not job or stamp()-stamp(job["at"]) > timedelta(hours=6):
+            job={"id":reports.generate_points(business,month),"at":stamp().isoformat()}
+            with Session.begin() as db:
+                lock(db)
+                ledger.save(db,client,"points_job",month,job)
+            return {"waiting":True}
+        raw=reports.collect(job["id"],"netting_bonuses")
+        if raw is None:
+            return {"waiting":True}
+        result={"month":month,"at":stamp().isoformat(),**reports.points_summary(raw)}
+        with Session.begin() as db:
+            lock(db)
+            ledger.save(db,client,"points",month,result)
+        return {"waiting":False,**result}
+    finally:
+        points_gate.release()
 
 
 def gather(config, since, until, known, financial_numbers=()):
@@ -49,11 +76,15 @@ def gather(config, since, until, known, financial_numbers=()):
 
 def reconcile(db, client, config):
     net, pending, excluded = defaultdict(int), [], 0
+    incomplete = set()
     for row in rows(db,YandexRecord,client=client,kind="transaction"):
         raw = row.data
         try:
             fee = {**reports.charge(raw),"ref":row.ref}
         except (ValueError,KeyError,TypeError):
+            post = ledger.record(db,client,"posting",str(raw.get("orderId") or ""))
+            if post:
+                incomplete.update(i for line in post.data["lines"].values() for i in line["ids"])
             pending.append({"ref":row.ref,"number":str(raw.get("orderId") or ""),"label":raw.get("transactionSource"),
                             "message":"Не распознаны тип или сумма транзакции","minor":None})
             continue
@@ -67,7 +98,12 @@ def reconcile(db, client, config):
         elif isinstance(target,int):
             net[str(target)] += fee["minor"]
         else:
+            if post:
+                incomplete.update(i for line in post.data["lines"].values() for i in line["ids"])
             pending.append({**fee,"message":"Нет однозначной связи с одной учетной единицей"})
+    # A partial sum must not masquerade as the confirmed result of a sale.
+    for oid in incomplete:
+        net.pop(str(oid),None)
     ledger.save(db,client,"control","net",dict(net))
     return excluded,pending
 
@@ -149,10 +185,20 @@ def tick(client):
                 issues.append({"ref":ref,"number":event.get("number"),"return":bool(kind),"message":str(e)})
         report_cursor = progress.get("report_cursor",str(first))
         if charges is not None:
+            ledger.save(db,client,"settlements",job["from"],
+                        {"to":job["to"],"items":reports.settlements(charges)})
+            # Payment reports overlap by payout date. Own operations strictly by
+            # transaction date and replace the full window, including deletions.
+            charges = reports.identify([r for r in charges
+                if job["from"] <= reports.transaction_day(r) <= job["to"]])
+            for old_row in rows(db,YandexRecord,client=client,kind="transaction"):
+                if job["from"] <= reports.transaction_day(old_row.data) <= job["to"]:
+                    db.delete(old_row)
+            db.flush()
             seen = {}
             for r in charges:
-                if str(r.get("partnerId")) != str(config["campaign"]):
-                    fail("Отчет содержит строки другого магазина")
+                # campaignIds scopes generation. partnerId is a DIFFERENT
+                # identifier (seller shop ID); business-wide rows can omit it.
                 ref = str(r.get("transactionId") or "")
                 if not ref:
                     fail("В финансовом отчете нет ID транзакции")
@@ -201,6 +247,17 @@ def sync():
                     ledger.save(db,client,"control","progress",{**(previous.data if previous else {}),"error":message})
                     state = get(db,Integration,("yandex","orders"))
                     state.status,state.error = "ERROR",message
+        # One business report per pass, shared across shops. It is a separate
+        # statement: never feed monthly point rows into order proceeds again.
+        with Session() as db:
+            businesses=sorted({r.data['business'] for r in rows(db,YandexRecord,kind='control',ref='start')})
+        now=stamp().astimezone(TZ)
+        month=(now.date().replace(day=1)-timedelta(days=1) if now.minute//5%2 else now.date()).strftime('%Y-%m')
+        for business in businesses:
+            try:
+                points_tick(business,month)
+            except Exception:
+                logging.getLogger(__name__).warning('Yandex monthly points report pending or unavailable')
     finally:
         gate.release()
 

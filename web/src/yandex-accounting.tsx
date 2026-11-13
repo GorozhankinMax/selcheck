@@ -35,6 +35,8 @@ function Shop({shop,run,busy}:{shop:Row;run:(work:()=>Promise<unknown>)=>Promise
   const [from,setFrom]=useState(new Date(Date.now()-7*86400000).toISOString().slice(0,10));
   const [to,setTo]=useState(new Date().toISOString().slice(0,10)),[confirmed,setConfirmed]=useState(false);
   const [message,setMessage]=useState("");
+  const [pointsMonth,setPointsMonth]=useState(new Date().toISOString().slice(0,7));
+  const [pointsMessage,setPointsMessage]=useState("");
   return <section className="delivery-extras"><h3>{shop.name} · {shop.model}</h3>
     <p>{shop.active?"Автоматический учет включен":"Подготовка к запуску — рабочий учет выключен"}</p>
     <details><summary>Проверить заказы, возвраты и деньги</summary>
@@ -45,9 +47,45 @@ function Shop({shop,run,busy}:{shop:Row;run:(work:()=>Promise<unknown>)=>Promise
       {message&&<p role="status">{message}</p>}
       {shop.preview&&<><p>Заказов: {shop.preview.orders?.length??0}. Позиций возвратов: {shop.preview.returns?.length??0}.</p>
         {shop.preview.orders?.map((o:Row)=><div key={o.number} className="line-block"><b>{o.number} · {o.status}</b>{o.items.map((i:Row)=><p key={i.offer}>{i.offer} · {i.quantity} шт.</p>)}</div>)}
-        {shop.preview.charges&&<><b>Итог распознанных строк: {rub(shop.preview.charges.reduce((n:number,r:Row)=>n+(r.minor??0),0))}</b>
-          {shop.preview.charges.map((r:Row,i:number)=><div className="detail-line" key={i}><span>{r.number} · {r.label}<small>{r.date} · {r.transaction_id}</small></span><b>{r.minor===null?r.message:rub(r.minor)}</b></div>)}</>}
+        {shop.preview.charges&&<><b>Сальдо распознанных операций: {rub(shop.preview.charges.reduce((n:number,r:Row)=>n+(r.minor??0),0))}</b>
+          {shop.preview.financial_summary&&<div className="line-block">
+            <div className="detail-line"><span>Денежные начисления и возвраты</span><b>{rub(shop.preview.financial_summary.money??0)}</b></div>
+            <div className="detail-line"><span>Услуги и корректировки</span><b>{rub(shop.preview.financial_summary.services??0)}</b></div>
+            <div className="detail-line"><span>Баллы: начисление минус использование и возвраты</span><b>{rub(shop.preview.financial_summary.points??0)}</b></div>
+            <details><summary>Движение баллов</summary>
+              <div className="detail-line"><span>Начислено</span><b>{rub(shop.preview.financial_summary.points_accrued??0)}</b></div>
+              <div className="detail-line"><span>Использовано</span><b>{rub(shop.preview.financial_summary.points_spent??0)}</b></div>
+              <div className="detail-line"><span>Возвраты и восстановление</span><b>{rub(shop.preview.financial_summary.points_returned??0)}</b></div>
+              <p className="muted">Движение по выбранным операциям, не общий баланс баллов кабинета. Денежная премия после закрытия месяца проверяется отдельно.</p>
+            </details>
+          </div>}
+          <p>Результат по полученным операциям, до себестоимости. Баллы не означают перевод денег на счет. Поздние удержания могут изменить результат.</p>
+          {shop.preview.charges.some((r:Row)=>r.minor==null)&&<p role="alert">Расчет неполный: есть нераспознанные операции.</p>}
+          <details><summary>Все начисления и списания · {shop.preview.charges.length}</summary>{shop.preview.charges.map((r:Row,i:number)=><div className="detail-line" key={i}><span>{r.number} · {r.label}<small>{r.date}</small></span><b>{r.minor===null?r.message:rub(r.minor)}</b></div>)}</details></>}
+        {shop.preview.settlements?.length>0&&<details className="line-block"><summary>Платежные поручения отчета</summary>
+          <p className="muted">Поручение может включать несколько заказов и магазинов. Его сумма показана один раз и не прибавляется к доходу заказа. Статус удержания не означает перевод в банк.</p>
+          {shop.preview.settlements.map((p:Row)=><div className="line-block" key={p.date+"/"+p.number}>
+            <div className="detail-line"><span>№ {p.number}<small>{p.date}</small></span><b>{p.conflict?"Требует сверки":rub(p.minor)}</b></div>
+            <p className="muted">{p.statuses.join(" · ")}</p>
+          </div>)}
+        </details>}
       </>}
+    </details>
+    <details className="line-block"><summary>Баллы и общие расходы кабинета</summary>
+      <label>Месяц<input type="month" value={pointsMonth} onChange={e=>setPointsMonth(e.target.value)}/></label>
+      <button className="secondary full" disabled={busy||!pointsMonth} onClick={()=>run(async()=>{
+        const r=await api('/integrations/yandex/points',{method:'POST',body:JSON.stringify({campaign:shop.campaign,month:pointsMonth})});
+        setPointsMessage(r.waiting?'Отчет формируется. Повторите проверку через минуту.':'Месячный отчет получен.');
+      })}>Получить / проверить баллы</button>
+      {pointsMessage&&<p role="status">{pointsMessage}</p>}
+      <p className="muted">Данные всего кабинета, включая старые продажи. Они не прибавляются повторно к доходу заказов. Общие списания требуют отделения старого периода перед включением в рабочие расходы.</p>
+      {shop.points_reports?.filter((r:Row)=>r.month===pointsMonth).map((r:Row)=><div key={r.month}>
+        <div className="detail-line"><span>Сальдо операций баллов</span><b>{rub(r.summary.net??0)}</b></div>
+        <div className="detail-line"><span>Операции без номера заказа</span><b>{rub(r.general_minor)}</b></div>
+        <details><summary>Расшифровка общих операций · {r.general.length}</summary>
+          {r.general.map((v:Row,i:number)=><div className="detail-line" key={i}><span>{v.service||v.label}<small>{v.date}</small></span><b>{rub(v.minor)}</b></div>)}
+        </details>
+      </div>)}
     </details>
     {!shop.products.length&&<p>Свяжите товары с Яндексом в карточках товаров и обновите этот раздел.</p>}
     {!shop.active&&<p className="muted">Введите только старые доступные товары, выделенные для этого магазина. Новую поставку и возвраты в пути сюда не включайте. Не дублируйте один остаток в разных магазинах.</p>}

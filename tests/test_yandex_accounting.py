@@ -52,7 +52,7 @@ def test_cutover_idempotency_late_fees_and_return(setup,monkeypatch):
         assert len(orders)==1 and orders[0].sync_source=="yandex"
         assert not rows(db,OzonRecord)
         assert inventory.stock(db,1)["available"]==99
-        for t in [transaction("a","old","1000"),transaction("b","new","1000"),transaction("c","new","250","Удержание")]:
+        for t in [transaction("a","old","1000"),transaction("b","new","1000"),transaction("c","new","-250","Удержание")]:
             ledger.save(db,"yandex/10","transaction",t["transactionId"],t)
         db.flush()
         excluded,pending=sync.reconcile(db,"yandex/10",config)
@@ -60,7 +60,7 @@ def test_cutover_idempotency_late_fees_and_return(setup,monkeypatch):
         db.flush()
         entry,=economics.calculate(db)[0]
         assert entry["revenue"]-entry["fees"]==75000
-        ledger.save(db,"yandex/10","transaction","c",transaction("c","new","270","Удержание"))
+        ledger.save(db,"yandex/10","transaction","c",transaction("c","new","-270","Удержание"))
         db.flush()
         sync.reconcile(db,"yandex/10",config)
         db.flush()
@@ -107,9 +107,11 @@ def test_report_archive_privacy_and_unknown_sign():
     parsed=reports.parse_archive(buffer.getvalue())
     assert "inn" not in parsed[0]
     assert reports.charge(parsed[0])["minor"]==12000
-    assert reports.charge(transaction("t","1","20","Удержание"))["minor"]==-2000
-    with pytest.raises(ValueError):
-        reports.charge(transaction("t","1","-20","Удержание"))
+    assert reports.charge(transaction("t","1","20","Удержание"))["minor"]==2000
+    assert reports.charge(transaction("t","1","-20","Удержание"))["minor"] == -2000
+    assert reports.charge(transaction("t","1","-83536.44","Списание"))["minor"] == -8353644
+    assert reports.charge(transaction("t","1","1450.44","Возврат списания"))["minor"] == 145044
+    assert reports.charge(transaction("t","1","-4578.68","Корректировка удержания"))["minor"] == -457868
     with pytest.raises(ValueError):
         reports.charge(transaction("t","1","20","Неизвестно"))
 
@@ -119,7 +121,8 @@ def test_worker_no_effect_before_start_and_two_phase_report(setup,monkeypatch):
     events=[post("opening",now),post("new",now+timedelta(seconds=1))]
     monkeypatch.setattr(sync,"gather",lambda *a:(events,[],[]))
     monkeypatch.setattr(reports,"generate",lambda *a:"job")
-    monkeypatch.setattr(reports,"collect",lambda *a:[transaction("t","new","800")])
+    monkeypatch.setattr(reports,"collect",lambda *a:[{**transaction("t","new","800"),
+        "transactionDate":now.astimezone(sync.TZ).date().isoformat()}])
     sync.sync()
     with sessions() as db:
         assert ledger.record(db,"yandex/10","control","report").data["id"]=="job"
@@ -132,6 +135,50 @@ def test_worker_no_effect_before_start_and_two_phase_report(setup,monkeypatch):
         assert len(rows(db,YandexRecord,kind="transaction"))==1
         net=ledger.record(db,"yandex/10","control","net").data
         assert list(net.values())==[80000]
+
+
+def test_complete_window_replaces_missing_id_rows_and_late_corrections(setup,monkeypatch):
+    _,_,sessions,now=prepare(setup,monkeypatch)
+    monkeypatch.setattr(sync,"gather",lambda *a:([post("opening",now),post("new",now+timedelta(seconds=1))],[],[]))
+    monkeypatch.setattr(reports,"generate",lambda *a:"job")
+    day=now.astimezone(sync.TZ).date().isoformat()
+    raw=[{**transaction(None,"new","800"),"transactionDate":day},
+         {**transaction(None,"new","-20","Удержание"),"transactionDate":day}]
+    monkeypatch.setattr(reports,"collect",lambda *a:raw)
+    for _ in range(4): sync.tick("yandex/10")
+    with sessions() as db:
+        assert len(rows(db,YandexRecord,kind="transaction"))==2
+        assert list(ledger.record(db,"yandex/10","control","net").data.values())==[78000]
+    raw[1]={**raw[1],"transactionSum":"-30"}
+    for _ in range(2): sync.tick("yandex/10")
+    with sessions() as db:
+        assert len(rows(db,YandexRecord,kind="transaction"))==2
+        assert list(ledger.record(db,"yandex/10","control","net").data.values())==[77000]
+
+
+def test_new_return_resale_keeps_cost_and_financial_history(setup,monkeypatch):
+    _,_,sessions,now=prepare(setup,monkeypatch)
+    with sessions.begin() as db:
+        config=ledger.record(db,"yandex/10","control","start").data
+        user=rows(db,User)[0]
+        apply_post(db,user,"yandex/10",config,post("opening",now))
+        apply_post(db,user,"yandex/10",config,post("first",now+timedelta(seconds=1)))
+        ret={"id":"r1","number":"first","offer":"bag","sku":"bag","qty":1,
+             "date":(now+timedelta(seconds=2)).isoformat(),"destination":"fbo"}
+        apply_return(db,user,"yandex/10",config,ret)
+        apply_return(db,user,"yandex/10",config,ret)
+        apply_post(db,user,"yandex/10",config,post("resale",now+timedelta(seconds=3),scheme="fbo"))
+        for ref,number,amount,kind in [('a','first','1000','Начисление'),
+                ('b','first','-1000','Возврат'),('c','first','-80','Удержание'),
+                ('d','resale','1000','Начисление'),('e','resale','-200','Удержание')]:
+            ledger.save(db,"yandex/10","transaction",ref,transaction(ref,number,amount,kind))
+        db.flush()
+        excluded,pending=sync.reconcile(db,"yandex/10",config)
+        assert not excluded and not pending
+        db.flush()
+        assert sorted(ledger.record(db,"yandex/10","control","net").data.values())==[-8000,80000]
+        assert sorted(o.internal_status for o in rows(db,Order))==['BOUGHT','RETURNED']
+        assert inventory.stock(db,1)['available']==99
 
 
 def test_links_owned_and_locked_after_start(setup,monkeypatch):

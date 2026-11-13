@@ -31,9 +31,26 @@ def status(request: Request):
             result.append({**r.data,"active":bool(data("control","start")),"products":products,
                 "progress":data("control","progress"),"checked":data("control","checked"),
                 "preview":data("control","preview"),"report":data("control","preview_report"),
+                "points_reports":[p.data for p in rows(db,YandexRecord,
+                    client=f"yandex-business/{r.data['business']}",kind="points")],
                 "orders":[{"id":o.id,"external":o.external_order_id} for o in rows(db,Order,sync_source="yandex")
                           if o.external_order_id.startswith(r.client+"/")]})
         return {"shops":result,"busy":yandex_sync.gate.locked()}
+
+
+class PointsCheck(BaseModel):
+    campaign: int = Field(gt=0)
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+@router.post("/points")
+def points(body: PointsCheck, request: Request):
+    with Session() as db:
+        admin(request,db)
+        config=get(db,YandexRecord,(ledger.client_id(body.campaign),"control","config")).data
+    if body.month > date.today().strftime("%Y-%m"):
+        raise HTTPException(422,"Месяц не может быть в будущем")
+    return yandex_sync.points_tick(config["business"],body.month)
 
 
 class Check(BaseModel):
@@ -75,18 +92,22 @@ def check(body: Check, request: Request):
             return {"waiting":True}
         if report_rows is None:
             return {"waiting":True}
-        selected = [r for r in report_rows if body.number is None or str(r.get("orderId")) == str(body.number)]
+        selected = reports.identify([r for r in report_rows
+            if body.number is None or str(r.get("orderId")) == str(body.number)])
         shown = []
         for r in selected:
             try:
                 shown.append(reports.charge(r))
-            except (ValueError,KeyError,TypeError):
+            except (ValueError,KeyError,TypeError) as error:
                 shown.append({"number":str(r.get("orderId") or ""),"minor":None,
-                              "label":r.get("transactionSource"),"message":"Не распознан тип транзакции"})
+                              "label":r.get("transactionSource"),"message":str(error),
+                              "date":r.get("transactionDate"),"transaction_id":r.get("transactionId")})
         with Session.begin() as db:
             lock(db)
             previous = ledger.record(db,client,"control","preview")
-            ledger.save(db,client,"control","preview",{**(previous.data if previous else {}),"charges":shown})
+            ledger.save(db,client,"control","preview",{**(previous.data if previous else {}),
+                "charges":shown,"financial_summary":reports.summary(shown),
+                "settlements":reports.settlements(report_rows)})
             # Successful retrieval is not proof of numerical reconciliation.
             ledger.save(db,client,"control","checked",{"at":stamp().isoformat(),"rows":len(report_rows),
                         "recognized":bool(shown) and all(r.get("minor") is not None for r in shown)})
