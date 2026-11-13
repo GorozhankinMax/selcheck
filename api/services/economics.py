@@ -209,6 +209,32 @@ def totals(entries):
     return out
 
 
+def yandex_general_expenses(db, start, end):
+    from api.adapters.yandex_reports import transaction_day
+    cutoffs = {}
+    for state in rows(db, YandexRecord, kind="control", ref="start"):
+        business = str(state.data["business"])
+        dates = [stamp(v["as_of"]) for v in state.data["opening"].values()]
+        if dates:
+            cutoffs[business] = max(cutoffs.get(business, max(dates)), max(dates))
+    statements = {}
+    for cls in (OzonRecord, YandexRecord):
+        for row in rows(db, cls, kind="points"):
+            statements[(row.client, row.ref)] = row
+    amount = 0
+    for (client, _), statement in statements.items():
+        cutoff = cutoffs.get(client.removeprefix("yandex-business/"))
+        if cutoff is None:
+            continue
+        for operation in statement.data.get("general", []):
+            day = transaction_day({"transactionDate": operation["date"]})
+            date = datetime.fromisoformat(day).replace(tzinfo=ZoneInfo("Europe/Moscow"))
+            # Date-only statements cannot safely include a partially old start day.
+            if date >= cutoff and in_period(date, start, end):
+                amount -= operation["minor"]
+    return amount
+
+
 def report(db, start, end, calculated=None):
     entries, unapplied, losses, batches = calculated or calculate(db)
     selected = [x for x in entries if in_period(x["date"], start, end)]
@@ -216,6 +242,10 @@ def report(db, start, end, calculated=None):
     total["general_expenses"] = sum(
         e.amount_minor for e in unapplied if in_period(e.date, start, end)
     )
+    # Monthly business statements are not order income. Only their unassigned
+    # operations enter the business total, once per business/month.
+    total["yandex_general_expenses"] = yandex_general_expenses(db, start, end)
+    total["general_expenses"] += total["yandex_general_expenses"]
     total["losses"] = sum(
         x["amount"] for x in losses if in_period(x["date"], start, end)
     )

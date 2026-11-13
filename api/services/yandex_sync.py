@@ -91,6 +91,27 @@ def reconcile(db, client, config):
         choice = ledger.record(db,client,"fee_choice",row.ref)
         post = ledger.record(db,client,"posting",fee["number"])
         target = ledger.fee_target(fee,post.data["lines"] if post else {})
+        # A financial row is a total for order + SKU, not a unit price.
+        # Allocate its signed total once; never multiply by report count.
+        if target is None and post and len(fee["skus"]) == 1 and not choice:
+            line = post.data["lines"].get(fee["skus"][0])
+            if line and line["ids"] and line["qty"] > 1:
+                from .common import split
+                ids = line["ids"]
+                old = line["old"]
+                # Refunds belong to returned new units first, matching stock policy.
+                if fee["kind"].lower() == "возврат":
+                    from api.db.models import Order
+                    ids = [oid for oid in ids if db.get(Order, oid).internal_status == "RETURNED"]
+                    old = line.get("returned_old", 0)
+                if ids or old:
+                    portions = split(abs(fee["minor"]), [1]*len(ids)+([old] if old else []))
+                    sign = -1 if fee["minor"] < 0 else 1
+                    for oid, portion in zip(ids, portions):
+                        net[str(oid)] += sign*portion
+                    if old:
+                        excluded += sign*portions[-1]
+                    continue
         if choice and choice.data["minor"] == fee["minor"]:
             target = choice.data["target"]
         if target == "outside":

@@ -202,9 +202,9 @@ def apply_return(db, user, client, config, ret):
     qty = ret["qty"]
     if qty > old + len(available):
         fail("Количество возврата превышает отправленное")
-    if old and available and qty < old + len(available) and ret.get("old_qty") is None:
-        fail("Нужно определить долю старых товаров в частичном возврате")
-    old = min(old, qty) if ret.get("old_qty") is None else integer(ret["old_qty"])
+    # Cutover policy: sold units are old first, returned units are new first.
+    # This is an accounting convention, not physical instance identification.
+    old = max(0, qty - len(available)) if ret.get("old_qty") is None else integer(ret["old_qty"])
     if old > min(qty, line["old"] - line["returned_old"]) or qty-old > len(available):
         fail("Указанная доля старых товаров превышает остаток отправления")
     if dest in LOC:

@@ -76,7 +76,7 @@ def test_cutover_idempotency_late_fees_and_return(setup,monkeypatch):
     assert cmd(client,admin,"order.return",{"id":orders[0].id,"destination":"OWN_WAREHOUSE"}).status_code==422
 
 
-def test_ambiguous_money_is_never_split(setup,monkeypatch):
+def test_mixed_money_excludes_old_share(setup,monkeypatch):
     _,_,sessions,now=prepare(setup,monkeypatch)
     with sessions.begin() as db:
         config=ledger.record(db,"yandex/10","control","start").data
@@ -85,8 +85,58 @@ def test_ambiguous_money_is_never_split(setup,monkeypatch):
         ledger.save(db,"yandex/10","transaction","x",t)
         db.flush()
         excluded,pending=sync.reconcile(db,"yandex/10",config)
-        assert not excluded and len(pending)==1
-        assert ledger.record(db,"yandex/10","control","net").data=={}
+        assert excluded == 95000 and not pending
+        assert list(ledger.record(db,"yandex/10","control","net").data.values()) == [95000]
+
+
+def test_mixed_partial_return_prefers_new_and_resale_is_tracked(setup, monkeypatch):
+    _, _, sessions, now = prepare(setup, monkeypatch)
+    with sessions.begin() as db:
+        config = ledger.record(db, "yandex/10", "control", "start").data
+        user = rows(db, User)[0]
+        apply_post(db, user, "yandex/10", config, post("mixed", now, 2))
+        ret = {"id":"partial", "number":"mixed", "offer":"bag", "sku":"bag", "qty":1,
+               "date":(now+timedelta(seconds=1)).isoformat(), "destination":"fbo"}
+        apply_return(db, user, "yandex/10", config, ret)
+        apply_return(db, user, "yandex/10", config, ret)
+        assert ledger.record(db, "yandex/10", "stock", 1).data == {"fbs":0, "fbo":0}
+        assert rows(db, Order)[0].internal_status == "RETURNED"
+        apply_post(db, user, "yandex/10", config,
+                   post("new-resale", now+timedelta(seconds=2), scheme="fbo"))
+        assert len(rows(db, Order)) == 2
+        assert inventory.stock(db, 1)["available"] == 99
+
+
+def test_two_new_units_financial_rows_are_counted_once(setup, monkeypatch):
+    _, _, sessions, now = prepare(setup, monkeypatch)
+    with sessions.begin() as db:
+        config = ledger.record(db, "yandex/10", "control", "start").data
+        user = rows(db, User)[0]
+        apply_post(db, user, "yandex/10", config, post("opening", now))
+        apply_post(db, user, "yandex/10", config, post("two-new", now+timedelta(seconds=1), 2))
+        for ref in ("unit-a", "unit-b"):
+            ledger.save(db, "yandex/10", "transaction", ref, transaction(ref, "two-new", "1000"))
+        db.flush()
+        excluded, pending = sync.reconcile(db, "yandex/10", config)
+        assert excluded == 0 and not pending
+        assert sorted(ledger.record(db, "yandex/10", "control", "net").data.values()) == [100000, 100000]
+        assert len(rows(db, Order)) == 2
+
+
+def test_general_advertising_only_changes_business_total(setup, monkeypatch):
+    _, _, sessions, now = prepare(setup, monkeypatch)
+    day = (now + timedelta(days=1)).date().isoformat()
+    with sessions.begin() as db:
+        ledger.save(db, "yandex-business/20", "points", day[:7], {
+            "general":[{"date":day, "minor":-12345}], "summary":{"net":0}})
+        db.flush()
+        start, end = now, now+timedelta(days=2)
+        report = economics.report(db, start, end)
+        assert report["total"]["yandex_general_expenses"] == 12345
+        assert report["total"]["profit"] == 0
+        assert report["total"]["net_profit"] == -12345
+        assert not report["groups"]["product_id"]
+        assert economics.report(db, now-timedelta(days=30), now)["total"]["yandex_general_expenses"] == 0
 
 
 def test_feed_reads_new_pagination_names_and_fails_on_cycle(monkeypatch):
