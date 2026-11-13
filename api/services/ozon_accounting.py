@@ -16,14 +16,14 @@ def client_id():
 
 
 def record(db, client, kind, ref):
-    cls = YandexRecord if client.startswith("yandex/") else OzonRecord
+    cls = YandexRecord if client.startswith(("yandex/", "yandex-business/")) else OzonRecord
     return db.get(cls, (client, kind, str(ref)))
 
 
 def save(db, client, kind, ref, data):
     row = record(db, client, kind, ref)
     if row is None:
-        cls = YandexRecord if client.startswith("yandex/") else OzonRecord
+        cls = YandexRecord if client.startswith(("yandex/", "yandex-business/")) else OzonRecord
         db.add(cls(client=client, kind=kind, ref=str(ref), data=data))
     else:
         row.data = data

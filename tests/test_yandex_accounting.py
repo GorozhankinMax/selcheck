@@ -181,6 +181,25 @@ def test_new_return_resale_keeps_cost_and_financial_history(setup,monkeypatch):
         assert inventory.stock(db,1)['available']==99
 
 
+def test_monthly_report_visible_after_poll_and_legacy_result_preserved(setup,monkeypatch):
+    client,admin,sessions,_=prepare(setup,monkeypatch)
+    old={'month':'2026-09','general_minor':-123,'general':[],'summary':{}}
+    with sessions.begin() as db:
+        db.add(OzonRecord(client='yandex-business/20',kind='points',ref='2026-09',data=old))
+    monkeypatch.setattr(reports,'generate_points',lambda *a:'points-job')
+    monkeypatch.setattr(reports,'collect',lambda *a:[{**transaction(None,'','-792','Списание'),
+        'transactionSource':'Скидка за участие в совместных акциях','offerOrServiceName':'Буст показов'}])
+    body={'campaign':10,'month':'2026-10'}
+    assert client.post('/api/integrations/yandex/points',headers=admin,json=body).json()['waiting']
+    assert not client.post('/api/integrations/yandex/points',headers=admin,json=body).json()['waiting']
+    result=client.get('/api/integrations/yandex/accounting',headers=admin).json()['shops'][0]['points_reports']
+    assert {r['month'] for r in result}=={'2026-09','2026-10'}
+    assert next(r for r in result if r['month']=='2026-10')['general_minor']==-79200
+    with sessions() as db:
+        assert ledger.record(db,'yandex-business/20','points','2026-10') is not None
+        assert not rows(db,OzonRecord,client='yandex-business/20',ref='2026-10')
+
+
 def test_links_owned_and_locked_after_start(setup,monkeypatch):
     client,admin,sessions,now=prepare(setup,monkeypatch)
     with sessions.begin() as db:

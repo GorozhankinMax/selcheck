@@ -3,7 +3,7 @@ from fastapi import APIRouter, Request, HTTPException, BackgroundTasks
 from pydantic import BaseModel, Field
 from api import auth
 from api.db.session import Session, lock
-from api.db.models import YandexRecord, YandexLink, Product, Order
+from api.db.models import YandexRecord, YandexLink, Product, Order, OzonRecord
 from api.services.common import rows, get, stamp, serialize
 from api.services import yandex_accounting as ledger, yandex_sync
 from api.adapters import yandex_feed as feed, yandex_reports as reports
@@ -31,8 +31,8 @@ def status(request: Request):
             result.append({**r.data,"active":bool(data("control","start")),"products":products,
                 "progress":data("control","progress"),"checked":data("control","checked"),
                 "preview":data("control","preview"),"report":data("control","preview_report"),
-                "points_reports":[p.data for p in rows(db,YandexRecord,
-                    client=f"yandex-business/{r.data['business']}",kind="points")],
+                "points_reports":list({p.ref:p.data for cls in (OzonRecord,YandexRecord)
+                    for p in rows(db,cls,client=f"yandex-business/{r.data['business']}",kind="points")}.values()),
                 "orders":[{"id":o.id,"external":o.external_order_id} for o in rows(db,Order,sync_source="yandex")
                           if o.external_order_id.startswith(r.client+"/")]})
         return {"shops":result,"busy":yandex_sync.gate.locked()}
