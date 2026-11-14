@@ -54,7 +54,7 @@ function Shop({shop,run,busy}:{shop:Row;run:(work:()=>Promise<unknown>)=>Promise
         <label>{p.name} — у вас, шт.<input name={"fbs_"+p.id} type="number" inputMode="numeric" min="0" step="1" required disabled={busy} defaultValue={p.opening?.fbs??""}/></label>
         {shop.model!=="FBS"&&<label>{p.name} — на складе Маркета, шт.<input name={"fbo_"+p.id} type="number" inputMode="numeric" min="0" step="1" required disabled={busy} defaultValue={p.opening?.fbo??""}/></label>}
       </div>)}
-      <button className="full" disabled={busy||!shop.products.length}>{busy?"Запускаю…":"Сохранить остатки и начать учет"}</button>
+      <button className="primary full" disabled={busy||!shop.products.length}>{busy?"Запускаю…":"Сохранить остатки и начать учет"}</button>
     </form>}
     {shop.active&&<><p className="muted">Проверка каждые 5 минут. Финансовый отчет загружается отдельно после готовности. Поздние операции обновляют суммы. Выплата в банк не создается автоматически.</p>
       <p>Последняя синхронизация: {shop.progress?.at?new Date(shop.progress.at).toLocaleString("ru-RU"):"ожидается"}</p>

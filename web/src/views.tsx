@@ -1200,13 +1200,21 @@ export function SettingsView({ data, open, go }: ViewProps) {
       <Card>
         <h2>Интеграции</h2>
         {data.user.role === "admin" && <>
-          {!marketplace ? <>
-            <button className="full" onClick={()=>setMarketplace("ozon")}>Начать учет Ozon</button>
-            <button className="full" onClick={()=>setMarketplace("yandex")}>Начать учет Яндекса</button>
-          </> : <>
+          {!marketplace ? <div className="marketplace-launchers">
+            <button className="marketplace-launch" onClick={()=>setMarketplace("ozon")} aria-label="Начать учет Ozon">
+              <span className="marketplace-mark marketplace-mark-ozon" aria-hidden="true">O</span>
+              <span className="marketplace-launch-copy"><b>Ozon</b><small>Начать учет</small></span>
+              <ChevronRight size={20} aria-hidden="true"/>
+            </button>
+            <button className="marketplace-launch" onClick={()=>setMarketplace("yandex")} aria-label="Начать учет Яндекса">
+              <span className="marketplace-mark marketplace-mark-yandex" aria-hidden="true">Я</span>
+              <span className="marketplace-launch-copy"><b>Яндекс Маркет</b><small>Начать учет</small></span>
+              <ChevronRight size={20} aria-hidden="true"/>
+            </button>
+          </div> : <div className="marketplace-setup form">
             <button className="secondary" onClick={()=>setMarketplace(null)}>Назад</button>
             {marketplace==="ozon"?<OzonConnection products={data.products} settings={data.settings}/>:<YandexConnection/>}
-          </>}
+          </div>}
         </>}
         {data.mock_enabled && (
           <button className="secondary full" onClick={() => open("mock")}>

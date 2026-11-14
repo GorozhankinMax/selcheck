@@ -39,7 +39,7 @@ export function OzonConnection({products, settings}: {products:Row[], settings:R
           defaultValue={settings["ozon_opening_"+p.ozon_links[0].client_id+"_"+p.id]?.fbs??""}/>
       </label>)}
       {!products.some(p=>p.ozon_links?.length)&&<p>Сначала свяжите товары с Ozon в карточках товаров.</p>}
-      <button className="full" disabled={busy||!products.some(p=>p.ozon_links?.length)}>{busy?"Запускаю…":"Сохранить остатки и начать учет"}</button>
+      <button className="primary full" disabled={busy||!products.some(p=>p.ozon_links?.length)}>{busy?"Запускаю…":"Сохранить остатки и начать учет"}</button>
     </form>}
     {accounting?.active && <section className="delivery-extras"><h3>Учет Ozon включен</h3>
       <p>Проверка каждые 5 минут. Последняя загрузка · {accounting.progress.at ? new Date(accounting.progress.at).toLocaleString("ru-RU") : "ожидается"}</p>
