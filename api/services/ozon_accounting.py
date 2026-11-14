@@ -44,13 +44,19 @@ def start(db, user, payload):
         links = [link for link in links if link.product_id == pid]
     if not links:
         fail("Свяжите товары с Ozon")
+    from api.adapters.ozon_stock import available_fbo
+    snapshot = available_fbo([link.offer_id for link in links])
+    cutover = stamp().isoformat()
     opening = {}
     for pid in {link.product_id for link in links}:
         draft = db.get(Setting, f"ozon_opening_{client}_{pid}")
         if not draft or stamp(draft.value["as_of"]) > stamp():
             fail("Сохраните остатки на дату сверки для каждого связанного товара")
-        opening[str(pid)] = draft.value
-        save(db, client, "stock", pid, {k: draft.value[k] for k in ("fbs", "fbo")})
+        value = {**draft.value, "as_of": cutover,
+                 "fbo": sum(snapshot[link.offer_id] for link in links if link.product_id == pid),
+                 "fbo_source": "ozon_api", "fbo_snapshot_at": cutover}
+        opening[str(pid)] = value
+        save(db, client, "stock", pid, {k: value[k] for k in ("fbs", "fbo")})
     old = active.data if active else {}
     save(db, client, "control", "start", {"actor": user.id, "opening": {**old.get("opening", {}), **opening},
          "offers": {**old.get("offers", {}), **{link.offer_id: link.product_id for link in links}}})

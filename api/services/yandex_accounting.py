@@ -76,9 +76,6 @@ def start(db, user, p):
     if record(db,client,"control","start"):
         fail("Учет уже запущен")
     config = get(db,YandexRecord,(client,"control","config")).data
-    checked = record(db,client,"control","checked")
-    if not checked or not checked.data.get("recognized"):
-        fail("Сначала проверьте заказы, возвраты и финансовый отчет")
     mapped = rows(db,YandexLink,business_id=config["business"])
     if not mapped:
         fail("Свяжите товары в карточках SelCheck")

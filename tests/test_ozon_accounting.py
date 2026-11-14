@@ -10,6 +10,7 @@ def test_cutover_late_fee_mixed_sale_and_old_fbo_return(setup, monkeypatch):
     monkeypatch.setenv("OZON_CLIENT_ID", "store")
     monkeypatch.setenv("OZON_API_KEY", "test")
     monkeypatch.setattr(ozon_sync, "Session", sessions)
+    monkeypatch.setattr("api.adapters.ozon_stock.available_fbo", lambda offers: {o:0 for o in offers})
     start = stamp()
     with sessions.begin() as db:
         db.add(OzonLink(product_id=1, client_id="store", external_id=555, offer_id="bag"))
@@ -18,6 +19,8 @@ def test_cutover_late_fee_mixed_sale_and_old_fbo_return(setup, monkeypatch):
     assert cmd(client, member, "ozon.start", {}).status_code == 403
     assert cmd(client, admin, "ozon.start", {}).status_code == 200
     assert cmd(client, admin, "ozon.opening.save", draft).status_code == 422
+    with sessions() as db:
+        start = stamp(ledger.record(db,"store","control","start").data["opening"]["1"]["as_of"])
     def posting(number, date, scheme, qty):
         return {"number":number, "date":date.isoformat(), "scheme":scheme,"status":"delivered",
                 "delivered_at":date.isoformat(),"items":[{"offer_id":"bag","sku":99,

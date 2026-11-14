@@ -1199,9 +1199,6 @@ export function SettingsView({ data, open, go }: ViewProps) {
       <Card>
         <h2>Интеграции</h2>
         {data.user.role === "admin" && <YandexConnection/>}
-        <p className="muted">
-          Учет Ozon запускается после подтверждения остатков.
-        </p>
         {data.user.role === "admin" && <OzonConnection products={data.products} settings={data.settings}/>}
         {data.mock_enabled && (
           <button className="secondary full" onClick={() => open("mock")}>
