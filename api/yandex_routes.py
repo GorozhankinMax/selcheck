@@ -20,6 +20,8 @@ def admin(request, db):
 def status(request: Request):
     with Session() as db:
         admin(request,db)
+        from api.services.old_stock import snapshot
+        shared = snapshot(db)
         result = []
         for r in rows(db,YandexRecord,kind="control",ref="config"):
             def data(kind,ref):
@@ -27,7 +29,7 @@ def status(request: Request):
                 return v.data if v else None
             links = rows(db,YandexLink,business_id=r.data["business"])
             products = [{"id":pid,"name":get(db,Product,pid).name,"opening":data("opening",pid),
-                         "stock":data("stock",pid)} for pid in sorted({l.product_id for l in links})]
+                         "stock":data("stock",pid), "shared_own":shared.get(str(pid))} for pid in sorted({l.product_id for l in links})]
             result.append({**r.data,"active":bool(data("control","start")),"products":products,
                 "progress":data("control","progress"),"checked":data("control","checked"),
                 "preview":data("control","preview"),"report":data("control","preview_report"),

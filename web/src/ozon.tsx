@@ -28,13 +28,14 @@ export function OzonConnection({products, settings}: {products:Row[], settings:R
       e.preventDefault(); const form=new FormData(e.currentTarget);
       update(async()=>{
         for(const p of products.filter(p=>p.ozon_links?.length)) {
-          await command("ozon.opening.save",{product_id:p.id,as_of:new Date().toISOString(),fbs:Number(form.get(String(p.id))),fbo:0});
+          await command("ozon.opening.save",{product_id:p.id,as_of:new Date().toISOString(),fbs:accounting.shared_own?.[p.id]?.quantity??Number(form.get(String(p.id))),fbo:0});
         }
         await command("ozon.start",{});
       });
     }}>
-      <p className="muted">Старые товары у вас для продажи на Ozon. Если их нет, укажите 0. Остаток FBO загрузится автоматически.</p>
-      {products.filter(p=>p.ozon_links?.length).map(p=><label key={p.id}>{p.name}, шт.
+      <p className="muted">Все старые товары на вашем складе — общий остаток для Ozon и Яндекса. Вводится один раз. Если их нет, укажите 0. FBO загрузится отдельно.</p>
+      {products.filter(p=>p.ozon_links?.length).map(p=>accounting.shared_own?.[p.id] ?
+        <p className="muted" key={p.id}>{p.name}: общий старый остаток — {accounting.shared_own[p.id].quantity} шт. Уже учтен, повторно вводить не нужно.</p> : <label key={p.id}>{p.name}, шт.
         <input name={String(p.id)} type="number" inputMode="numeric" min="0" step="1" required disabled={busy}
           defaultValue={settings["ozon_opening_"+p.ozon_links[0].client_id+"_"+p.id]?.fbs??""}/>
       </label>)}

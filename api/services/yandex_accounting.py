@@ -3,6 +3,7 @@ from api.db.models import YandexLink, YandexRecord, Product, Account, Order
 from api.adapters import yandex_feed as feed
 from .common import rows, get, integer, stamp, fail, audit
 from .ozon_accounting import record, save, fee_target
+from . import old_stock
 
 
 def client_id(campaign):
@@ -84,8 +85,10 @@ def start(db, user, p):
         draft = record(db,client,"opening",pid)
         if not draft:
             fail("Сохраните старые остатки для каждого связанного товара")
-        initial[str(pid)] = draft.data
-        save(db,client,"stock",pid,{k:draft.data[k] for k in ("fbs","fbo")})
+        pool = old_stock.initialize(db, pid, draft.data["fbs"], draft.data["as_of"])
+        value = {**draft.data, "fbs":pool["quantity"], "as_of":pool["as_of"], "fbo_as_of":draft.data["as_of"]}
+        initial[str(pid)] = value
+        save(db,client,"stock",pid,{k:value[k] for k in ("fbs","fbo")})
     account = Account(marketplace="yandex", name="Яндекс · "+str(config["campaign"]))
     db.add(account)
     db.flush()

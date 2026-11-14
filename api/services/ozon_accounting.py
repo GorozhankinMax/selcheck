@@ -7,7 +7,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from api.db.models import Account, Allocation, Batch, Movement, Order, OrderItem, OzonLink, OzonRecord, YandexRecord, Setting
-from . import inventory, orders
+from . import inventory, orders, old_stock
 from .common import fail, get, integer, money, rows, stamp
 
 
@@ -55,6 +55,8 @@ def start(db, user, payload):
         value = {**draft.value, "as_of": cutover,
                  "fbo": sum(snapshot[link.offer_id] for link in links if link.product_id == pid),
                  "fbo_source": "ozon_api", "fbo_snapshot_at": cutover}
+        pool = old_stock.initialize(db, pid, value["fbs"], cutover)
+        value = {**value, "fbs": pool["quantity"], "as_of": pool["as_of"], "fbo_as_of": cutover}
         opening[str(pid)] = value
         save(db, client, "stock", pid, {k: value[k] for k in ("fbs", "fbo")})
     old = active.data if active else {}
@@ -64,6 +66,8 @@ def start(db, user, payload):
 
 
 def adjust_old(db, client, pid, scheme, change):
+    if scheme == "fbs" and old_stock.adjust(db, pid, change):
+        return
     row = record(db, client, "stock", pid)
     qty = row.data[scheme] + change
     if qty < 0:
@@ -147,11 +151,11 @@ def apply_post(db, user, client, config, post):
             if qty != line["qty"] or pid != line["pid"]:
                 fail("Изменилось количество или товар отправления")
         else:
-            before = pid and stamp(post["date"]) < stamp(config["opening"][str(pid)]["as_of"])
+            before = pid and stamp(post["date"]) < stamp(config["opening"][str(pid)].get("fbo_as_of" if scheme == "fbo" else "as_of", config["opening"][str(pid)]["as_of"]))
             old = qty if before else 0
             ids = []
             if pid and not before:
-                old = min(qty, record(db, client, "stock", pid).data[scheme])
+                old = min(qty, old_stock.available(db, record(db, client, "stock", pid), pid, scheme))
                 if state == "cancelled" and post.get("after_ship") is None:
                     # Without an earlier observation shipment and origin are ambiguous.
                     fail("Впервые получена отмена. Требуется сверка происхождения")
@@ -192,7 +196,9 @@ def apply_return(db, user, client, config, ret):
     pid = config["offers"].get(ret["offer"])
     if not pid or record(db, client, "returned", ret["id"]):
         return
-    if stamp(ret["date"]) < stamp(config["opening"][str(pid)]["as_of"]):
+    opening = config["opening"][str(pid)]
+    cutoff = opening.get("fbo_as_of", opening["as_of"]) if ret["destination"] == "fbo" else opening["as_of"]
+    if stamp(ret["date"]) < stamp(cutoff):
         return
     dest = ret["destination"]
     if dest not in LOC and dest != "defect":

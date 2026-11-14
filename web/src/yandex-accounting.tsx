@@ -44,14 +44,14 @@ function Shop({shop,run,busy}:{shop:Row;run:(work:()=>Promise<unknown>)=>Promise
         const as_of=new Date().toISOString();
         for(const p of shop.products) {
           await command("yandex.opening.save",{campaign:shop.campaign,product_id:p.id,as_of,
-            fbs:Number(form.get("fbs_"+p.id)),fbo:shop.model==="FBS"?0:Number(form.get("fbo_"+p.id))});
+            fbs:p.shared_own?.quantity??Number(form.get("fbs_"+p.id)),fbo:shop.model==="FBS"?0:Number(form.get("fbo_"+p.id))});
         }
         await command("yandex.start",{campaign:shop.campaign,confirmed:true});
       });
     }}>
-      <p className="muted">Старые товары для этого магазина. Если их нет, укажите 0. Один остаток не дублируйте между магазинами.</p>
+      <p className="muted">Все старые товары на вашем складе — общий остаток для Ozon и всех магазинов Яндекса. Вводится один раз. Если их нет, укажите 0.</p>
       {shop.products.map((p:Row)=><div key={p.id}>
-        <label>{p.name} — у вас, шт.<input name={"fbs_"+p.id} type="number" inputMode="numeric" min="0" step="1" required disabled={busy} defaultValue={p.opening?.fbs??""}/></label>
+        {p.shared_own ? <p className="muted">{p.name}: общий старый остаток — {p.shared_own.quantity} шт. Уже учтен, повторно вводить не нужно.</p> : <label>{p.name} — у вас, шт.<input name={"fbs_"+p.id} type="number" inputMode="numeric" min="0" step="1" required disabled={busy} defaultValue={p.opening?.fbs??""}/></label>}
         {shop.model!=="FBS"&&<label>{p.name} — на складе Маркета, шт.<input name={"fbo_"+p.id} type="number" inputMode="numeric" min="0" step="1" required disabled={busy} defaultValue={p.opening?.fbo??""}/></label>}
       </div>)}
       <button className="primary full" disabled={busy||!shop.products.length}>{busy?"Запускаю…":"Сохранить остатки и начать учет"}</button>
