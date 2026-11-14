@@ -139,6 +139,25 @@ def test_general_advertising_only_changes_business_total(setup, monkeypatch):
         assert economics.report(db, now-timedelta(days=30), now)["total"]["yandex_general_expenses"] == 0
 
 
+def test_mixed_return_service_refund_follows_returned_new_unit(setup, monkeypatch):
+    _, _, sessions, now = prepare(setup, monkeypatch)
+    with sessions.begin() as db:
+        config = ledger.record(db, "yandex/10", "control", "start").data
+        user = rows(db, User)[0]
+        apply_post(db, user, "yandex/10", config, post("mixed-refund", now, 2))
+        apply_return(db, user, "yandex/10", config, {
+            "id":"r", "number":"mixed-refund", "offer":"bag", "sku":"bag", "qty":1,
+            "date":(now+timedelta(seconds=1)).isoformat(), "destination":"fbo"})
+        t = transaction("refund-service", "mixed-refund", "100", "Возврат списания")
+        t["transactionSource"] = "Возврат скидки за участие в совместных акциях"
+        ledger.save(db, "yandex/10", "transaction", "refund-service", t)
+        db.flush()
+        excluded, pending = sync.reconcile(db, "yandex/10", config)
+        assert not pending
+        assert excluded == 0
+        assert list(ledger.record(db, "yandex/10", "control", "net").data.values()) == [10000]
+
+
 def test_feed_reads_new_pagination_names_and_fails_on_cycle(monkeypatch):
     calls=[]
     def request(method,path,params,body):

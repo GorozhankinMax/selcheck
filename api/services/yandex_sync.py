@@ -100,7 +100,11 @@ def reconcile(db, client, config):
                 ids = line["ids"]
                 old = line["old"]
                 # Refunds belong to returned new units first, matching stock policy.
-                if fee["kind"].lower() == "возврат":
+                return_related = (
+                    fee["kind"].lower() in ("возврат", "возврат списания")
+                    or "возврат" in str(raw.get("offerOrServiceName") or "").lower()
+                )
+                if return_related:
                     from api.db.models import Order
                     ids = [oid for oid in ids if db.get(Order, oid).internal_status == "RETURNED"]
                     old = line.get("returned_old", 0)
