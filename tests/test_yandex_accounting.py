@@ -169,6 +169,16 @@ def test_feed_reads_new_pagination_names_and_fails_on_cycle(monkeypatch):
     assert calls[1]["pageToken"]=="repeat" and "page_token" not in calls[1]
 
 
+@pytest.mark.parametrize("status", ["READY_FOR_PICKUP", "PICKED", "RECEIVED_ON_FULFILLMENT"])
+def test_return_feed_never_restocks_before_seller_inspection(monkeypatch, status):
+    monkeypatch.setattr(feed, "pages", lambda *a, **k: iter([{
+        "id":12,"orderId":34,"shipmentStatus":status,"creationDate":"2026-11-01T12:00:00+03:00",
+        "items":[{"shopSku":"bag","count":1,"instances":[{"status":status,"stockType":"FIT"}]}]}]))
+    result, = feed.returns(10,"2026-11-01","2026-11-02")
+    assert result["number"] == "34"
+    assert result["destination"] is None and result["final"] is False
+
+
 def test_report_archive_privacy_and_unknown_sign():
     buffer=io.BytesIO()
     with zipfile.ZipFile(buffer,"w") as z:

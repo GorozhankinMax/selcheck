@@ -115,6 +115,9 @@ def resolve(db, user, p):
             target = order.id
         save(db,client,"fee_choice",ref,{"target":target,"minor":fee["minor"],"actor":user.id})
     elif p["kind"] == "return":
+        config = get(db,YandexRecord,(client,"control","start")).data
+        if config.get("model") == "FBS" and p.get("destination") == "fbo":
+            fail("Возврат FBS принимается на свой склад или в брак после получения и проверки")
         if not any(i["ref"] == ref and i.get("return") for i in progress.get("issues",[])):
             fail("Возврат отсутствует в очереди")
         if p["destination"] not in ("fbs","fbo","defect") or not p.get("date") or stamp(p["date"])>stamp():

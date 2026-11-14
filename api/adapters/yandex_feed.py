@@ -97,11 +97,13 @@ def returns(campaign, start, end):
                         ("fbs" if inst["status"] == "PICKED" else "fbo") if inst.get("stockType") == "FIT" else None)
                 else:
                     destinations.append(None)
-            dest = destinations[0] if len(destinations) == qty and len(set(destinations)) == 1 else None
+            # A FBS pickup is receipt by the seller, not admission to FBY stock.
+            # The seller must inspect the item before it becomes saleable.
+            dest = None
             yield {"id":f"{r['id']}/{item['shopSku']}", "number":str(r["orderId"]),
                    "offer":item["shopSku"], "sku":item["shopSku"], "qty":qty,
                    "date":time_value(r.get("updateDate") or r["creationDate"]),
-                   "destination":dest, "final":dest is not None, "label":r.get("shipmentStatus")}
+                   "destination":dest, "final":False, "label":r.get("shipmentStatus")}
 
 
 def signed(value):

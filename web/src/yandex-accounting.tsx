@@ -20,8 +20,8 @@ function Review({row,shop,run,busy}:{row:Row;shop:Row;run:(work:()=>Promise<unkn
   const [when,setWhen]=useState(today());
   return <div className="line-block"><b>{row.number||row.ref}</b><p>{row.message}</p>
     {row.return?<><label>Фактически принят<input type="datetime-local" value={when} onChange={e=>setWhen(e.target.value)}/></label>
-      <label>Куда принят<select value={dest} onChange={e=>setDest(e.target.value)}><option value="">Выберите</option><option value="fbs">Свой склад</option><option value="fbo">Склад Маркета</option><option value="defect">Брак</option></select></label>
-      <label>Старых единиц в возврате (если известно)<input type="number" min="0" value={old} onChange={e=>setOld(e.target.value)}/></label>
+      <label>Куда принят<select value={dest} onChange={e=>setDest(e.target.value)}><option value="">Выберите</option><option value="fbs">Свой склад</option>{shop.model!=="FBS"&&<option value="fbo">Склад Маркета</option>}<option value="defect">Брак</option></select></label>
+      <label>Старых единиц (необязательно; автоматически возвращаются сначала новые)<input type="number" min="0" value={old} onChange={e=>setOld(e.target.value)}/></label>
       <button disabled={busy||!dest} onClick={()=>run(()=>command("yandex.resolve",{campaign:shop.campaign,kind:"return",ref:row.ref,destination:dest,date:iso(when),old_qty:old}))}>Подтвердить фактический прием</button></>:
       row.minor!==undefined&&row.minor!==null?<><p>{row.label} · {rub(row.minor)}</p><label>Назначение всей суммы<select value={target} onChange={e=>setTarget(e.target.value)}>
         <option value="">Выберите после сверки</option><option value="outside">Старая партия / вне рабочего учета</option>
