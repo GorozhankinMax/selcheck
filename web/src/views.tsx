@@ -1193,13 +1193,21 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
   );
 }
 export function SettingsView({ data, open, go }: ViewProps) {
+  const [marketplace,setMarketplace]=useState<"ozon"|"yandex"|null>(null);
   return (
     <>
       <Heading title="Настройки" sub={"Вы вошли как " + data.user.name} />
       <Card>
         <h2>Интеграции</h2>
-        {data.user.role === "admin" && <YandexConnection/>}
-        {data.user.role === "admin" && <OzonConnection products={data.products} settings={data.settings}/>}
+        {data.user.role === "admin" && <>
+          {!marketplace ? <>
+            <button className="full" onClick={()=>setMarketplace("ozon")}>Начать учет Ozon</button>
+            <button className="full" onClick={()=>setMarketplace("yandex")}>Начать учет Яндекса</button>
+          </> : <>
+            <button className="secondary" onClick={()=>setMarketplace(null)}>Назад</button>
+            {marketplace==="ozon"?<OzonConnection products={data.products} settings={data.settings}/>:<YandexConnection/>}
+          </>}
+        </>}
         {data.mock_enabled && (
           <button className="secondary full" onClick={() => open("mock")}>
             Создать тестовый заказ

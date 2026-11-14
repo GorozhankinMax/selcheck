@@ -1,11 +1,10 @@
 import {useEffect, useState} from "react";
 import {api, command, rub, Row} from "./api";
-import {OpeningDraft} from "./ozon-finance";
 export function OzonConnection({products, settings}: {products:Row[], settings:Row}) {
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
   const [accounting,setAccounting]=useState<Row>();
-  const [confirmed,setConfirmed]=useState(false);
+
   const statusPath = "/integrations/ozon/accounting";
   useEffect(()=>{
     let mounted=true;
@@ -24,18 +23,24 @@ export function OzonConnection({products, settings}: {products:Row[], settings:R
   return <section>
     <h3>Начало учета Ozon</h3>
     {error && <p className="error" role="alert">{error}</p>}
-    <section className="delivery-extras"><h3>Старый остаток перед запуском</h3>
-      <p>Укажите старые товары на своем складе, выделенные для Ozon. Новую поставку и возвраты в пути не включайте.</p>
-      <p>Доступный остаток FBO загрузится из Ozon автоматически при запуске и один раз будет записан как старый. Учет начинается в момент нажатия кнопки. Возвраты после запуска относятся по исходной продаже.</p>
-      {products.filter(p=>p.ozon_links?.length).map(p=>accounting?.stock[p.id] ?
-        <p key={p.id}>{p.name} · свой склад {accounting.stock[p.id]?.fbs ?? "—"} · FBO {accounting.stock[p.id]?.fbo ?? "—"}</p> :
-        <div key={p.id}><OpeningDraft product={p} saved={settings["ozon_opening_"+p.ozon_links[0].client_id+"_"+p.id]}/>
-          {accounting?.active && <button disabled={busy} onClick={()=>update(()=>command("ozon.start",{product_id:p.id}))}>Подтвердить остаток и подключить товар</button>}</div>)}
-      {accounting && !accounting.active && <>
-        <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Старые остатки на своем складе указаны. Начать учет сейчас.</label>
-        <button disabled={busy || !confirmed} onClick={()=>update(()=>command("ozon.start",{}))}>Начать учет Ozon</button>
-      </>}
-    </section>
+    {!accounting && !error && <p role="status">Загрузка…</p>}
+    {accounting && !accounting.active && <form onSubmit={e=>{
+      e.preventDefault(); const form=new FormData(e.currentTarget);
+      update(async()=>{
+        for(const p of products.filter(p=>p.ozon_links?.length)) {
+          await command("ozon.opening.save",{product_id:p.id,as_of:new Date().toISOString(),fbs:Number(form.get(String(p.id))),fbo:0});
+        }
+        await command("ozon.start",{});
+      });
+    }}>
+      <p className="muted">Старые товары у вас для продажи на Ozon. Если их нет, укажите 0. Остаток FBO загрузится автоматически.</p>
+      {products.filter(p=>p.ozon_links?.length).map(p=><label key={p.id}>{p.name}, шт.
+        <input name={String(p.id)} type="number" inputMode="numeric" min="0" step="1" required disabled={busy}
+          defaultValue={settings["ozon_opening_"+p.ozon_links[0].client_id+"_"+p.id]?.fbs??""}/>
+      </label>)}
+      {!products.some(p=>p.ozon_links?.length)&&<p>Сначала свяжите товары с Ozon в карточках товаров.</p>}
+      <button className="full" disabled={busy||!products.some(p=>p.ozon_links?.length)}>{busy?"Запускаю…":"Сохранить остатки и начать учет"}</button>
+    </form>}
     {accounting?.active && <section className="delivery-extras"><h3>Учет Ozon включен</h3>
       <p>Проверка каждые 5 минут. Последняя загрузка · {accounting.progress.at ? new Date(accounting.progress.at).toLocaleString("ru-RU") : "ожидается"}</p>
       <p>Начисления вне новой партии · {rub(accounting.progress.excluded || 0)}</p>

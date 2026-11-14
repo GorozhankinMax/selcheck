@@ -1,20 +1,6 @@
 import {useEffect,useState} from "react";
 import {api,command,Row,rub,today,iso} from "./api";
 
-function Opening({shop,product,run,busy}:{shop:Row;product:Row;run:(work:()=>Promise<unknown>)=>Promise<void>;busy:boolean}) {
-  const initial=product.opening;
-  const [when,setWhen]=useState(initial?.as_of ? new Date(new Date(initial.as_of).getTime()-new Date(initial.as_of).getTimezoneOffset()*60000).toISOString().slice(0,16):today());
-  const [fbs,setFbs]=useState(String(initial?.fbs??0)),[fby,setFby]=useState(String(initial?.fbo??0));
-  return <details className="line-block"><summary>{product.name}{initial?" · остатки сохранены":" · заполните остатки"}</summary>
-    {shop.active?<p>Старый остаток: свой склад {product.stock?.fbs??0} шт., Маркет {product.stock?.fbo??0} шт.</p>:<>
-      <label>Дата и время начала учета<input type="datetime-local" value={when} onChange={e=>setWhen(e.target.value)}/></label>
-      <label>Старые товары для продаж этого магазина со своего склада<input type="number" min="0" step="1" value={fbs} onChange={e=>setFbs(e.target.value)}/></label>
-      {shop.model!=="FBS"&&<label>Старые товары на складе Маркета<input type="number" min="0" step="1" value={fby} onChange={e=>setFby(e.target.value)}/></label>}
-      <button className="secondary full" disabled={busy||!when} onClick={()=>run(()=>command("yandex.opening.save",{campaign:shop.campaign,product_id:product.id,as_of:iso(when),fbs:Number(fbs),fbo:shop.model==="FBS"?0:Number(fby)}))}>Сохранить начальные остатки</button>
-    </>}
-  </details>;
-}
-
 function Review({row,shop,run,busy}:{row:Row;shop:Row;run:(work:()=>Promise<unknown>)=>Promise<void>;busy:boolean}) {
   const [target,setTarget]=useState(""),[dest,setDest]=useState(""),[old,setOld]=useState("");
   const [when,setWhen]=useState(today());
@@ -31,11 +17,10 @@ function Review({row,shop,run,busy}:{row:Row;shop:Row;run:(work:()=>Promise<unkn
 }
 
 function Shop({shop,run,busy}:{shop:Row;run:(work:()=>Promise<unknown>)=>Promise<void>;busy:boolean}) {
-  const [confirmed,setConfirmed]=useState(false);
   const [pointsMonth,setPointsMonth]=useState(new Date().toISOString().slice(0,7));
   const [pointsMessage,setPointsMessage]=useState("");
   return <section className="delivery-extras"><h3>{shop.name} · {shop.model}</h3>
-    <p>{shop.active?"Автоматический учет включен":"Подготовка к запуску — рабочий учет выключен"}</p>
+    {shop.active&&<p>Автоматический учет включен</p>}
     {shop.active&&<details className="line-block"><summary>Баллы и общие расходы кабинета</summary>
       <label>Месяц<input type="month" value={pointsMonth} onChange={e=>setPointsMonth(e.target.value)}/></label>
       <button className="secondary full" disabled={busy||!pointsMonth} onClick={()=>run(async()=>{
@@ -53,10 +38,24 @@ function Shop({shop,run,busy}:{shop:Row;run:(work:()=>Promise<unknown>)=>Promise
       </div>)}
     </details>}
     {!shop.products.length&&<p>Свяжите товары с Яндексом в карточках товаров и обновите этот раздел.</p>}
-    {!shop.active&&<p className="muted">Введите только старые доступные товары, выделенные для этого магазина. Новую поставку и возвраты в пути сюда не включайте. Не дублируйте один остаток в разных магазинах.</p>}
-    {shop.products.map((p:Row)=><Opening key={p.id} shop={shop} product={p} run={run} busy={busy}/>)}
-    {!shop.active&&<><label className="check"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/><span>Старые остатки и дата начала указаны верно. Начать рабочий учет.</span></label>
-      <button className="full" disabled={busy||!confirmed||!shop.products.length} onClick={()=>run(()=>command("yandex.start",{campaign:shop.campaign,confirmed:true}))}>Начать учет Яндекса</button></>}
+    {!shop.active&&<form onSubmit={e=>{
+      e.preventDefault(); const form=new FormData(e.currentTarget);
+      run(async()=>{
+        const as_of=new Date().toISOString();
+        for(const p of shop.products) {
+          await command("yandex.opening.save",{campaign:shop.campaign,product_id:p.id,as_of,
+            fbs:Number(form.get("fbs_"+p.id)),fbo:shop.model==="FBS"?0:Number(form.get("fbo_"+p.id))});
+        }
+        await command("yandex.start",{campaign:shop.campaign,confirmed:true});
+      });
+    }}>
+      <p className="muted">Старые товары для этого магазина. Если их нет, укажите 0. Один остаток не дублируйте между магазинами.</p>
+      {shop.products.map((p:Row)=><div key={p.id}>
+        <label>{p.name} — у вас, шт.<input name={"fbs_"+p.id} type="number" inputMode="numeric" min="0" step="1" required disabled={busy} defaultValue={p.opening?.fbs??""}/></label>
+        {shop.model!=="FBS"&&<label>{p.name} — на складе Маркета, шт.<input name={"fbo_"+p.id} type="number" inputMode="numeric" min="0" step="1" required disabled={busy} defaultValue={p.opening?.fbo??""}/></label>}
+      </div>)}
+      <button className="full" disabled={busy||!shop.products.length}>{busy?"Запускаю…":"Сохранить остатки и начать учет"}</button>
+    </form>}
     {shop.active&&<><p className="muted">Проверка каждые 5 минут. Финансовый отчет загружается отдельно после готовности. Поздние операции обновляют суммы. Выплата в банк не создается автоматически.</p>
       <p>Последняя синхронизация: {shop.progress?.at?new Date(shop.progress.at).toLocaleString("ru-RU"):"ожидается"}</p>
       <p>Вне рабочей экономики: {rub(shop.progress?.excluded)}</p>
@@ -69,13 +68,20 @@ function Shop({shop,run,busy}:{shop:Row;run:(work:()=>Promise<unknown>)=>Promise
 }
 
 export function YandexAccounting({refresh=0}:{refresh?:number}) {
+  const [selected,setSelected]=useState("");
+  const [loaded,setLoaded]=useState(false);
   const [data,setData]=useState<Row>({shops:[]}),[busy,setBusy]=useState(false),[error,setError]=useState("");
   async function reload(){setData(await api("/integrations/yandex/accounting"));}
-  useEffect(()=>{let active=true;api("/integrations/yandex/accounting").then(r=>{if(active)setData(r);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[refresh]);
+  useEffect(()=>{let active=true;api("/integrations/yandex/accounting").then(r=>{if(active){setData(r);setLoaded(true);}}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[refresh]);
   async function run(work:()=>Promise<unknown>){setBusy(true);setError("");try{await work();await reload();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   return <div>{error&&<p className="error" role="alert">{error}</p>}
-    <button className="secondary full" disabled={busy} onClick={()=>run(reload)}>Обновить состояние учета Яндекса</button>
-    {data.shops.map((s:Row)=><Shop key={s.campaign} shop={s} run={run} busy={busy}/>)}
+    <h3>Начало учета Яндекса</h3>
+    {!loaded&&!error&&<p role="status">Загрузка…</p>}
+    {loaded&&!data.shops.length&&<p>Нет подключенных магазинов Яндекса.</p>}
+    {data.shops.length>1&&<label>Магазин<select disabled={busy} value={selected||String(data.shops[0].campaign)} onChange={e=>setSelected(e.target.value)}>
+      {data.shops.map((s:Row)=><option key={s.campaign} value={String(s.campaign)}>{s.name}{s.active?" · учет включен":""}</option>)}
+    </select></label>}
+    {data.shops.filter((s:Row)=>String(s.campaign)===(selected||String(data.shops[0]?.campaign))).map((s:Row)=><Shop key={s.campaign} shop={s} run={run} busy={busy}/>)}
     {data.shops.some((s:Row)=>s.active)&&<button className="secondary full" disabled={busy||data.busy} onClick={()=>run(()=>api("/integrations/yandex/sync",{method:"POST"}))}>Запустить синхронизацию</button>}
   </div>;
 }
