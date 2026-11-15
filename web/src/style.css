@@ -1454,3 +1454,12 @@ input::-webkit-datetime-edit { min-width: 0; padding: 0; }
 .marketplace-setup h3 { margin-bottom: 12px; }
 .marketplace-setup .muted { font-size: 13px; line-height: 1.6; }
 @media (prefers-reduced-motion: reduce) { .marketplace-launch { transition: none; } }
+
+.marketplace-status { display: grid; gap: 24px; margin: 20px 0; }
+.marketplace-status section > .muted { margin-bottom: 12px; }
+.legacy-stock-row, .marketplace-order { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: #18212a; margin-top: 10px; }
+.marketplace-order > small { color: var(--muted); display: block; margin-top: 6px; }
+.marketplace-order-item { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.marketplace-order-item > p { display: flex; gap: 16px; margin-top: 6px; font-size: 13px; }
+.marketplace-order b { overflow-wrap: anywhere; }
+.marketplace-order-item > small { display: block; color: var(--muted); margin-top: 6px; }

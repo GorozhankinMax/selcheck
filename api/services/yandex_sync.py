@@ -60,7 +60,7 @@ def gather(config, since, until, known, financial_numbers=()):
         for r in feed.pages("POST",f"/v1/businesses/{config['business']}/orders","orders",{"limit":50},
                 {"campaignIds":[config["campaign"]],"orderIds":ids[offset:offset+50],"fake":False}):
             if r["campaignId"] == config["campaign"]:
-                exact[str(r["id"])] = r["creationDate"]
+                exact[str(r["orderId"])] = r["creationDate"]
     posts, errors = [], []
     for number,r in found.items():
         try:

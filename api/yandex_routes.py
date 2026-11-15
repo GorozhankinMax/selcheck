@@ -21,6 +21,7 @@ def status(request: Request):
     with Session() as db:
         admin(request,db)
         from api.services.old_stock import snapshot
+        from api.services.marketplace_status import recent_orders
         shared = snapshot(db)
         result = []
         for r in rows(db,YandexRecord,kind="control",ref="config"):
@@ -31,7 +32,7 @@ def status(request: Request):
             products = [{"id":pid,"name":get(db,Product,pid).name,"opening":data("opening",pid),
                          "stock":data("stock",pid), "shared_own":shared.get(str(pid))} for pid in sorted({l.product_id for l in links})]
             result.append({**r.data,"active":bool(data("control","start")),"products":products,
-                "progress":data("control","progress"),"checked":data("control","checked"),
+                "recent_orders":recent_orders(db,r.client), "progress":data("control","progress"),"checked":data("control","checked"),
                 "preview":data("control","preview"),"report":data("control","preview_report"),
                 "points_reports":list({p.ref:p.data for cls in (OzonRecord,YandexRecord)
                     for p in rows(db,cls,client=f"yandex-business/{r.data['business']}",kind="points")}.values()),

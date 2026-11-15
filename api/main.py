@@ -234,7 +234,8 @@ def ozon_progress(request: Request):
         active = ozon_accounting.record(db, client, "control", "start")
         progress = ozon_accounting.record(db, client, "control", "progress")
         from api.services.old_stock import snapshot
-        return {"shared_own": snapshot(db), "active": bool(active), "progress": progress.data if progress else {},
+        from api.services.marketplace_status import recent_orders
+        return {"recent_orders": recent_orders(db,client), "shared_own": snapshot(db), "active": bool(active), "progress": progress.data if progress else {},
                 "stock": {s.ref:s.data for s in rows(db, OzonRecord, client=client, kind="stock")},
                 "orders": [{"id":o.id, "label":o.external_order_id[len(client)+1:]}
                            for o in db.scalars(select(Order).filter_by(sync_source="ozon").order_by(Order.id.desc()))

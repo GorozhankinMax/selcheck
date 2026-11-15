@@ -1,3 +1,4 @@
+import {MarketplaceStatus} from "./marketplace-status";
 import {useEffect,useState} from "react";
 import {api,command,Row,rub,today,iso} from "./api";
 
@@ -20,7 +21,7 @@ function Shop({shop,run,busy}:{shop:Row;run:(work:()=>Promise<unknown>)=>Promise
   const [pointsMonth,setPointsMonth]=useState(new Date().toISOString().slice(0,7));
   const [pointsMessage,setPointsMessage]=useState("");
   return <section className="delivery-extras"><h3>{shop.name} · {shop.model}</h3>
-    {shop.active&&<p>Автоматический учет включен</p>}
+    {shop.active&&<><p>Автоматический учет включен</p><MarketplaceStatus products={shop.products} orders={shop.recent_orders??[]} warehouse={shop.model==="FBS"?"":"Склад Маркета"}/></>}
     {shop.active&&<details className="line-block"><summary>Баллы и общие расходы кабинета</summary>
       <label>Месяц<input type="month" value={pointsMonth} onChange={e=>setPointsMonth(e.target.value)}/></label>
       <button className="secondary full" disabled={busy||!pointsMonth} onClick={()=>run(async()=>{
@@ -72,16 +73,21 @@ export function YandexAccounting({refresh=0}:{refresh?:number}) {
   const [loaded,setLoaded]=useState(false);
   const [data,setData]=useState<Row>({shops:[]}),[busy,setBusy]=useState(false),[error,setError]=useState("");
   async function reload(){setData(await api("/integrations/yandex/accounting"));}
-  useEffect(()=>{let active=true;api("/integrations/yandex/accounting").then(r=>{if(active){setData(r);setLoaded(true);}}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[refresh]);
+  useEffect(()=>{
+    let active=true;
+    const poll=()=>api("/integrations/yandex/accounting").then(r=>{if(active){setData(r);setLoaded(true);}}).catch(e=>{if(active)setError(e.message);});
+    poll(); const timer=setInterval(poll,15000);
+    return()=>{active=false;clearInterval(timer);};
+  },[refresh]);
   async function run(work:()=>Promise<unknown>){setBusy(true);setError("");try{await work();await reload();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   return <div>{error&&<p className="error" role="alert">{error}</p>}
-    <h3>Начало учета Яндекса</h3>
+    <h3>Учет Яндекс Маркета</h3>
     {!loaded&&!error&&<p role="status">Загрузка…</p>}
     {loaded&&!data.shops.length&&<p>Нет подключенных магазинов Яндекса.</p>}
     {data.shops.length>1&&<label>Магазин<select disabled={busy} value={selected||String(data.shops[0].campaign)} onChange={e=>setSelected(e.target.value)}>
       {data.shops.map((s:Row)=><option key={s.campaign} value={String(s.campaign)}>{s.name}{s.active?" · учет включен":""}</option>)}
     </select></label>}
     {data.shops.filter((s:Row)=>String(s.campaign)===(selected||String(data.shops[0]?.campaign))).map((s:Row)=><Shop key={s.campaign} shop={s} run={run} busy={busy}/>)}
-    {data.shops.some((s:Row)=>s.active)&&<button className="secondary full" disabled={busy||data.busy} onClick={()=>run(()=>api("/integrations/yandex/sync",{method:"POST"}))}>Запустить синхронизацию</button>}
+    {data.shops.some((s:Row)=>s.active)&&<button className="secondary full" disabled={busy||data.busy} onClick={()=>run(()=>api("/integrations/yandex/sync",{method:"POST"}))}>{busy||data.busy?"Синхронизация…":"Запустить синхронизацию"}</button>}
   </div>;
 }

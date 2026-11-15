@@ -1,3 +1,4 @@
+import {MarketplaceStatus} from "./marketplace-status";
 import {useEffect, useState} from "react";
 import {api, command, rub, Row} from "./api";
 export function OzonConnection({products, settings}: {products:Row[], settings:Row}) {
@@ -21,7 +22,7 @@ export function OzonConnection({products, settings}: {products:Row[], settings:R
     finally{setBusy(false);}
   }
   return <section>
-    <h3>Начало учета Ozon</h3>
+    <h3>Учет Ozon</h3>
     {error && <p className="error" role="alert">{error}</p>}
     {!accounting && !error && <p role="status">Загрузка…</p>}
     {accounting && !accounting.active && <form onSubmit={e=>{
@@ -43,6 +44,7 @@ export function OzonConnection({products, settings}: {products:Row[], settings:R
       <button className="primary full" disabled={busy||!products.some(p=>p.ozon_links?.length)}>{busy?"Запускаю…":"Сохранить остатки и начать учет"}</button>
     </form>}
     {accounting?.active && <section className="delivery-extras"><h3>Учет Ozon включен</h3>
+      <MarketplaceStatus products={products.filter(p=>accounting.stock[p.id]).map(p=>({...p,stock:accounting.stock[p.id],shared_own:accounting.shared_own?.[p.id]}))} orders={accounting.recent_orders??[]} warehouse="FBO Ozon"/>
       <p>Проверка каждые 5 минут. Последняя загрузка · {accounting.progress.at ? new Date(accounting.progress.at).toLocaleString("ru-RU") : "ожидается"}</p>
       <p>Начисления вне новой партии · {rub(accounting.progress.excluded || 0)}</p>
       {accounting.error && <p role="alert">{accounting.error}</p>}

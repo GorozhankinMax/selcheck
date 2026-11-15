@@ -189,7 +189,7 @@ def apply_post(db, user, client, config, post):
                     orders.return_order(db, user, {"id": oid, "destination": LOC[scheme]})
                 else:
                     orders.cancel(db, user, {"id": oid})
-    save(db, client, "posting", number, {"lines": lines, "status": state, "scheme": post["scheme"]})
+    save(db, client, "posting", number, {"lines": lines, "status": state, "scheme": post["scheme"], "date": post["date"]})
 
 
 def apply_return(db, user, client, config, ret):
