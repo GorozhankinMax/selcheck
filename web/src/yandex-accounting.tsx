@@ -76,7 +76,11 @@ export function YandexAccounting({refresh=0}:{refresh?:number}) {
   useEffect(()=>{
     let active=true;
     const poll=()=>api("/integrations/yandex/accounting").then(r=>{if(active){setData(r);setLoaded(true);}}).catch(e=>{if(active)setError(e.message);});
-    poll(); const timer=setInterval(poll,15000);
+    poll();
+    api("/integrations/yandex/shops/refresh",{method:"POST"})
+      .then(()=>{if(active)return poll();})
+      .catch(e=>{if(active)setError("Не удалось обновить список магазинов: "+e.message);});
+    const timer=setInterval(poll,15000);
     return()=>{active=false;clearInterval(timer);};
   },[refresh]);
   async function run(work:()=>Promise<unknown>){setBusy(true);setError("");try{await work();await reload();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}

@@ -16,6 +16,24 @@ def admin(request, db):
         raise HTTPException(403,"Нужны права администратора")
 
 
+@router.post("/shops/refresh")
+def refresh_shops(request: Request):
+    with Session() as db:
+        admin(request, db)
+    # Read every page before writing anything. Discovery never starts accounting.
+    available = [{"campaign":r["id"], "business":r["business"]["id"],
+                  "model":r["placementType"], "name":r.get("domain") or str(r["id"])}
+                 for r in feed.pages("GET", "/v2/campaigns", "campaigns")
+                 if r.get("placementType") in ("FBS", "FBY")]
+    with Session.begin() as db:
+        lock(db)
+        for config in available:
+            client = ledger.client_id(config["campaign"])
+            if not ledger.record(db, client, "control", "config"):
+                ledger.save(db, client, "control", "config", config)
+    return {"ok": True, "count": len(available)}
+
+
 @router.get("/accounting")
 def status(request: Request):
     with Session() as db:
