@@ -81,7 +81,7 @@ def gather(config, now, day, known):
         ordered = raw.get("created_at") or raw.get("in_process_at")
         if raw.get("posting_number") == number and ordered:
             postings[number] = {"number":number, "date":ordered, "scheme":scheme,
-                                      "status":raw["status"], "items":raw["products"]}
+                                      "status":raw["status"], "items":[feed.posting_item(i) for i in raw["products"]]}
     multiple = {(p["number"], str(i["sku"])) for p in postings.values() for i in p["items"]
                 if i.get("offer_id") in config["offers"] and int(i["quantity"]) > 1}
     confirm_mixed_quantities(charges, day, multiple)
@@ -124,6 +124,8 @@ def sync():
                       if kind and ref in decisions else (t,kind,ref,event) for t,kind,ref,event in events]
             events.sort(key=lambda x:(x[0] or now, x[1], x[2]))
             for _, kind, ref, event in events:
+                if kind == 0:
+                    ledger.save(db, client, "event_post", ref, event)
                 pids = ({config["offers"].get(i["offer_id"]) for i in event["items"]}
                         if kind == 0 else {config["offers"].get(event["offer"])}) - {None}
                 if not pids and kind:

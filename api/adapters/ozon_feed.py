@@ -40,6 +40,16 @@ def pages(path, body, field, cursor, *, numeric=False):
         body[cursor] = nxt
 
 
+def posting_item(item):
+    price = item.get("price")
+    return {
+        "offer_id": item.get("offer_id"), "sku": item.get("sku"),
+        "quantity": item.get("quantity"),
+        "price": price.get("amount") if isinstance(price, dict) else price,
+        "currency_code": price.get("currency") if isinstance(price, dict) else item.get("currency_code"),
+    }
+
+
 def postings(start, end):
     while start < end:
         stop = min(start + timedelta(days=28), end)
@@ -54,9 +64,7 @@ def postings(start, end):
                 yield {"number": p["posting_number"], "date": date, "scheme": scheme,
                        "delivered_at": p.get("delivered_at"),
                        "after_ship": (p.get("cancellation") or {}).get("cancelled_after_ship"),
-                       "status": p["status"], "items": [
-                           {k: i.get(k) for k in ("offer_id", "sku", "quantity", "price", "currency_code")}
-                           for i in p["products"]]}
+                       "status": p["status"], "items": [posting_item(i) for i in p["products"]]}
         start = stop
 
 

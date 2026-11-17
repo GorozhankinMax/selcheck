@@ -94,17 +94,20 @@ def test_detail_quantity_requires_unique_matching_financial_row(monkeypatch):
 
 
 def test_reserved_sale_and_cancellation_restore_old_and_new_once(setup):
+    from api.adapters.ozon_feed import posting_item
+
     _, _, _, sessions = setup
     with sessions.begin() as db:
         now = stamp()
         config = {"offers":{"bag":1},"opening":{"1":{"as_of":now.isoformat()}}}
         ledger.save(db,"store","stock",1,{"fbs":1,"fbo":0})
         post = {"number":"cancel","date":now.isoformat(),"status":"awaiting_packaging",
-                "scheme":"fbs","items":[{"sku":99,"offer_id":"bag","quantity":2,
-                "price":"300.0000","currency_code":"RUB"}]}
+                "scheme":"fbs","items":[posting_item({"sku":99,"offer_id":"bag","quantity":2,
+                "price":{"amount":"5744","currency":"RUB"}})]}
         user = rows(db,User)[0]
         ledger.apply_post(db,user,"store",config,post)
         assert inventory.stock(db,1)["RESERVED"] == 1
+        assert rows(db,Order)[0].original_minor == 574400
         assert ledger.record(db,"store","stock",1).data["fbs"] == 0
         post.update(status="cancelled",after_ship=False)
         ledger.apply_post(db,user,"store",config,post)
