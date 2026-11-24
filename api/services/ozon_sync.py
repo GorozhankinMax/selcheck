@@ -158,7 +158,10 @@ def sync():
                                    "cancel":not kind and event["status"] == "cancelled" and event.get("after_ship") is None,
                                    "status": event.get("label"), "number": event.get("number")})
                     for pid in pids:
-                        for loc in ([lane] if lane else ["fbo", "fbs"]):
+                        # An unresolved Ozon return can affect resale from FBO.
+                        # It has not replenished the seller's available stock,
+                        # so FBS orders may consume the existing own stock.
+                        for loc in ([lane] if lane else ["fbo"]):
                             blocked.add((pid, loc))
             ledger.save(db, client, "day", day.isoformat(), {"charges": charges})
             # Reconcile complete day snapshots with persistent posting allocations.

@@ -71,6 +71,40 @@ def test_day_snapshot_keeps_identical_rows_and_shared_costs_for_review(monkeypat
     assert [f["minor"] for f in result] == [-101,-101]
 
 
+def test_unresolved_ozon_return_keeps_fbs_orders_moving(setup, monkeypatch):
+    client, admin, _, sessions = setup
+    monkeypatch.setenv("OZON_CLIENT_ID", "store")
+    monkeypatch.setenv("OZON_API_KEY", "test")
+    monkeypatch.setattr(ozon_sync, "Session", sessions)
+    monkeypatch.setattr("api.adapters.ozon_stock.available_fbo", lambda offers: {o:0 for o in offers})
+    with sessions.begin() as db:
+        db.add(OzonLink(product_id=1, client_id="store", external_id=555, offer_id="bag"))
+    assert cmd(client, admin, "ozon.opening.save", {
+        "product_id":1, "as_of":stamp().isoformat(), "fbs":2, "fbo":0}).status_code == 200
+    assert cmd(client, admin, "ozon.start", {}).status_code == 200
+    now = stamp()
+    ret = {"id":"unresolved", "number":"old", "offer":"bag", "sku":"99",
+           "qty":1, "date":now.isoformat(), "scheme":"fbs", "destination":None, "final":True}
+    def posting(number, scheme, seconds):
+        return {"number":number,"date":(now+timedelta(seconds=seconds)).isoformat(),
+                "status":"awaiting_packaging", "scheme":scheme,
+                "items":[{"offer_id":"bag","sku":99,"quantity":1,"price":"3000","currency_code":"RUB"}]}
+    own = posting("own", "fbs", 1)
+    warehouse = posting("warehouse", "fbo", 2)
+    events = [(stamp(ret["date"]),1,"unresolved",ret),
+              (stamp(own["date"]),0,"own",own),
+              (stamp(warehouse["date"]),0,"warehouse",warehouse)]
+    monkeypatch.setattr(ozon_sync,"gather",lambda *args:(events,[]))
+    ozon_sync.sync()
+    ozon_sync.sync()
+    with sessions() as db:
+        assert ledger.record(db,"store","stock",1).data["fbs"] == 1
+        assert ledger.record(db,"store","posting","own").data["lines"]["99"]["old"] == 1
+        assert ledger.record(db,"store","posting","warehouse") is None
+        issues = ledger.record(db,"store","control","progress").data["issues"]
+        assert {i["ref"] for i in issues} == {"unresolved","warehouse"}
+
+
 def test_detail_quantity_requires_unique_matching_financial_row(monkeypatch):
     day = "2026-10-15"
     charge = {"kind":"POSTING","number":"12-34-1","type":7,"currency":"RUB","minor":-9900,"skus":["99"]}
