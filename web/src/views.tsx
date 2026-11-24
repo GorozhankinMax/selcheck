@@ -1192,8 +1192,7 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
     </>
   );
 }
-export function SettingsView({ data, open, go }: ViewProps) {
-  const [marketplace,setMarketplace]=useState<"ozon"|"yandex"|null>(null);
+export function SettingsView({ data, open, go, marketplace=null }: ViewProps & {marketplace?:"ozon"|"yandex"|null}) {
   return (
     <>
       <Heading title="Настройки" sub={"Вы вошли как " + data.user.name} />
@@ -1201,18 +1200,17 @@ export function SettingsView({ data, open, go }: ViewProps) {
         <h2>Интеграции</h2>
         {data.user.role === "admin" && <>
           {!marketplace ? <div className="marketplace-launchers">
-            <button className="marketplace-launch" onClick={()=>setMarketplace("ozon")} aria-label="Начать учет Ozon">
+            <button className="marketplace-launch" onClick={()=>go("settings-ozon")} aria-label="Начать учет Ozon">
               <span className="marketplace-mark marketplace-mark-ozon" aria-hidden="true">O</span>
               <span className="marketplace-launch-copy"><b>Ozon</b><small>Начать учет</small></span>
               <ChevronRight size={20} aria-hidden="true"/>
             </button>
-            <button className="marketplace-launch" onClick={()=>setMarketplace("yandex")} aria-label="Начать учет Яндекса">
+            <button className="marketplace-launch" onClick={()=>go("settings-yandex")} aria-label="Начать учет Яндекса">
               <span className="marketplace-mark marketplace-mark-yandex" aria-hidden="true">Я</span>
               <span className="marketplace-launch-copy"><b>Яндекс Маркет</b><small>Начать учет</small></span>
               <ChevronRight size={20} aria-hidden="true"/>
             </button>
           </div> : <div className="marketplace-setup form">
-            <button className="secondary" onClick={()=>setMarketplace(null)}>Назад</button>
             {marketplace==="ozon"?<OzonConnection products={data.products} settings={data.settings}/>:<YandexConnection/>}
           </div>}
         </>}

@@ -21,7 +21,7 @@ function Shop({shop,run,busy}:{shop:Row;run:(work:()=>Promise<unknown>)=>Promise
   const [pointsMonth,setPointsMonth]=useState(new Date().toISOString().slice(0,7));
   const [pointsMessage,setPointsMessage]=useState("");
   return <section className="delivery-extras"><h3>{shop.name} · {shop.model}</h3>
-    {shop.active&&<><p>Автоматический учет включен</p><MarketplaceStatus products={shop.products} orders={shop.recent_orders??[]} warehouse={shop.model==="FBS"?"":"Склад Маркета"}/></>}
+    {shop.active&&<><p>Автоматический учет включен</p><MarketplaceStatus products={shop.products} orders={shop.recent_orders??[]} warehouse={shop.model==="FBS"?"":"Склад Маркета"} reload={()=>run(async()=>{})}/></>}
     {shop.active&&<details className="line-block"><summary>Баллы и общие расходы кабинета</summary>
       <label>Месяц<input type="month" value={pointsMonth} onChange={e=>setPointsMonth(e.target.value)}/></label>
       <button className="secondary full" disabled={busy||!pointsMonth} onClick={()=>run(async()=>{
@@ -62,6 +62,7 @@ function Shop({shop,run,busy}:{shop:Row;run:(work:()=>Promise<unknown>)=>Promise
       <p>Вне рабочей экономики: {rub(shop.progress?.excluded)}</p>
       {shop.progress?.report_waiting&&<p>Ожидается финансовый отчет Яндекса.</p>}
       {shop.progress?.error&&<p className="error" role="alert">{shop.progress.error}</p>}
+      {shop.progress?.finance_error&&<p className="error" role="alert">Финансы: {shop.progress.finance_error}. Заказы обрабатываются независимо.</p>}
       <details><summary>Требуют сверки: {(shop.progress?.issues?.length??0)+(shop.progress?.pending?.length??0)}</summary>
         {[...(shop.progress?.issues??[]),...(shop.progress?.pending??[])].map((r:Row,i:number)=><Review key={r.ref+"/"+i} row={r} shop={shop} run={run} busy={busy}/>)}</details>
     </>}

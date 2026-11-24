@@ -13,6 +13,7 @@ from api.services import catalog, shipments, inventory, orders, finance, economi
 from api.services.common import *
 from api.adapters import mock
 from api import auth
+from api.services import old_stock
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
@@ -37,6 +38,7 @@ app = FastAPI(title="SelCheck", version="0.1.0", lifespan=lifespan)
 from api.yandex_routes import router as yandex_router
 app.include_router(yandex_router)
 COMMANDS = {
+    "legacy.stock.set": old_stock.set_quantity,
     "product.save": catalog.product,
     "settings.save": catalog.settings,
     "ozon.opening.save": catalog.ozon_opening,
@@ -124,7 +126,7 @@ def command(body: Action, request: Request):
         with Session.begin() as db:
             lock(db)
             user = auth.current(request, db)
-            if (body.action in ["settings.save", "user.save"] or body.action.startswith(("ozon.", "yandex."))) and user.role != "admin":
+            if (body.action in ["settings.save", "user.save", "legacy.stock.set"] or body.action.startswith(("ozon.", "yandex."))) and user.role != "admin":
                 raise HTTPException(403, "Нужны права администратора")
             old = db.get(Command, body.key)
             if old:

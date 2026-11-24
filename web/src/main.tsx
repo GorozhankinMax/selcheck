@@ -25,6 +25,8 @@ function App() {
   const [data, setData] = useState<State>();
   const [view, setView] = useState("home");
   const [id, setId] = useState<number>();
+  const history = useRef<{view:string;id?:number}[]>([]);
+  const currentRoute = useRef<{view:string;id?:number}>({view:"home"});
   const [modal, setModal] = useState<{ kind: string; item?: Row }>();
   const [quick, setQuick] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -61,14 +63,26 @@ function App() {
   }, [toast]);
   useEffect(() => {
     const tg = (window as any).Telegram?.WebApp;
-    const back = () => go("home");
-    if (view !== "home") {
+    if (view !== "home" || modal || quick) {
       tg?.BackButton?.show();
       tg?.BackButton?.onClick(back);
     } else tg?.BackButton?.hide();
     return () => tg?.BackButton?.offClick(back);
-  }, [view]);
+  }, [view, id, modal, quick]);
+  function back() {
+    if (modal) {setModal(undefined);return;}
+    if (quick) {setQuick(false);return;}
+    const previous = history.current.pop() ?? {view:"home"};
+    currentRoute.current = previous;
+    setView(previous.view);
+    setId(previous.id);
+    setError("");
+    window.scrollTo({top:0});
+  }
   function go(v: string, newId?: number) {
+    if (currentRoute.current.view === v && currentRoute.current.id === newId) return;
+    history.current.push(currentRoute.current);
+    currentRoute.current = {view:v,id:newId};
     setView(v);
     setId(newId);
     setError("");
@@ -174,6 +188,10 @@ function App() {
         return <Views.OrderDetail {...props} />;
       case "settings":
         return <Views.SettingsView {...props} />;
+      case "settings-ozon":
+        return <Views.SettingsView {...props} marketplace="ozon" />;
+      case "settings-yandex":
+        return <Views.SettingsView {...props} marketplace="yandex" />;
       case "product-history":
         return <Views.HistoryView data={data!} id={id!} entity="products" />;
       case "order-history":
@@ -285,9 +303,9 @@ function App() {
         </header>
         <div className="page">
           {!["home", "sales", "products", "finances"].includes(view) && (
-            <button className="back-button" onClick={() => go("home")}>
+            <button className="back-button" onClick={back}>
               <ArrowLeft size={16} />
-              На главную
+              Назад
             </button>
           )}
           {["sales", "finances", "product"].includes(view) && (

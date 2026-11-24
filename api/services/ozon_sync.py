@@ -68,23 +68,34 @@ def gather(config, now, day, known):
     start = min(stamp(v["as_of"]) for v in config["opening"].values())
     postings = {p["number"]:p for p in feed.postings(start, now)}
     returns = list(feed.returns_since(start, now))
-    charges = feed.daily(day)
+    try:
+        charges = feed.daily(day)
+    except Exception:
+        charges = None
     originals = [(r["number"], r["scheme"]) for r in returns if r["offer"] in config["offers"]]
-    originals.extend((r["number"], str(r["scheme"]).lower()) for r in charges if r["kind"] == "POSTING")
+    originals.extend((r["number"], str(r["scheme"]).lower()) for r in (charges or []) if r["kind"] == "POSTING")
     for number, scheme in dict.fromkeys(originals):
         if not re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+", str(number)) or number in postings or number in known:
             continue
         if scheme not in ("fbs", "fbo"):
             continue
         path = "/v3/posting/fbs/get" if scheme == "fbs" else "/v2/posting/fbo/get"
-        raw = feed.fetch(path, {"posting_number": number})["result"]
+        try:
+            raw = feed.fetch(path, {"posting_number": number})["result"]
+        except Exception:
+            # Missing originals remain on review; available orders still import.
+            continue
         ordered = raw.get("created_at") or raw.get("in_process_at")
         if raw.get("posting_number") == number and ordered:
             postings[number] = {"number":number, "date":ordered, "scheme":scheme,
                                       "status":raw["status"], "items":[feed.posting_item(i) for i in raw["products"]]}
     multiple = {(p["number"], str(i["sku"])) for p in postings.values() for i in p["items"]
                 if i.get("offer_id") in config["offers"] and int(i["quantity"]) > 1}
-    confirm_mixed_quantities(charges, day, multiple)
+    if charges is not None:
+        try:
+            confirm_mixed_quantities(charges, day, multiple)
+        except Exception:
+            charges = None
     events = [(stamp(p["date"]), 0, p["number"], p) for p in postings.values()]
     events.extend((stamp(r["date"]), 1, r["id"], r) for r in returns)
     return sorted(events, key=lambda x:x[:3]), charges
@@ -163,18 +174,31 @@ def sync():
                         # so FBS orders may consume the existing own stock.
                         for loc in ([lane] if lane else ["fbo"]):
                             blocked.add((pid, loc))
-            ledger.save(db, client, "day", day.isoformat(), {"charges": charges})
+            if charges is not None:
+                ledger.save(db, client, "day", day.isoformat(), {"charges": charges})
             # Reconcile complete day snapshots with persistent posting allocations.
             net = defaultdict(int)
             excluded = 0
             pending = []
+            general = []
             for snapshot in rows(db, OzonRecord, client=client, kind="day"):
-                allocations, old, unresolved = ledger.distribute(db, client, snapshot.data["charges"], snapshot.ref)
+                fees = []
+                cutoff = max(stamp(v["as_of"]) for v in config["opening"].values())
+                day_start = stamp(snapshot.ref).replace(tzinfo=tz)
+                for fee in snapshot.data["charges"]:
+                    if ledger.general_charge(fee) and day_start >= cutoff:
+                        general.append({**fee,"date":snapshot.ref})
+                    else:
+                        fees.append(fee)
+                allocations, old, unresolved = ledger.distribute(db, client, fees, snapshot.ref)
                 for oid, amount in allocations.items():
                     net[str(oid)] += amount
                 excluded += old
                 pending.extend({**r, "date":snapshot.ref} for r in unresolved)
+            for oid in ledger.incomplete_orders(db, client, pending):
+                net.pop(str(oid), None)
             ledger.save(db, client, "control", "net", dict(net))
+            ledger.save(db, client, "control", "general", {"items":general})
             next_day = day + timedelta(days=1)
             sweep = date.fromisoformat(progress.get("sweep", str(first)))
             if day == today:
@@ -182,12 +206,20 @@ def sync():
                 sweep = first if sweep >= today-timedelta(days=1) else sweep+timedelta(days=1)
             elif progress.get("live"):
                 next_day = today
+            if charges is None:
+                next_day = day
+                sweep = date.fromisoformat(progress.get("sweep", str(first)))
+            finance_error = "Финансовый отчет Ozon недоступен. Заказы обработаны, начисления будут загружены повторно." if charges is None else None
             ledger.save(db, client, "control", "progress", {
                 "next":str(next_day), "sweep":str(sweep), "live":progress.get("live") or day == today,
-                "at":now.isoformat(), "issues":issues, "excluded":excluded, "pending":pending})
+                "at":now.isoformat(), "issues":issues, "excluded":excluded, "pending":pending,
+                "finance_error":finance_error,"general":general})
             for process in ("orders", "finance"):
                 status = get(db, Integration, ("ozon", process))
-                status.status, status.last_synced_at, status.error = "CONNECTED", now, None
+                status.status = "ERROR" if process == "finance" and finance_error else "CONNECTED"
+                if process == "orders" or charges is not None:
+                    status.last_synced_at = now
+                status.error = finance_error if process == "finance" else None
     except Exception as exc:
         logging.getLogger(__name__).warning("Ozon sync failed (%s)", type(exc).__name__)
         with Session.begin() as db:

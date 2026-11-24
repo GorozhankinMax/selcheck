@@ -245,7 +245,12 @@ def report(db, start, end, calculated=None):
     # Monthly business statements are not order income. Only their unassigned
     # operations enter the business total, once per business/month.
     total["yandex_general_expenses"] = yandex_general_expenses(db, start, end)
-    total["general_expenses"] += total["yandex_general_expenses"]
+    total["ozon_general_expenses"] = -sum(
+        item["minor"] for row in rows(db, OzonRecord, kind="control", ref="general")
+        for item in row.data.get("items", [])
+        if in_period(datetime.fromisoformat(item["date"]).replace(tzinfo=ZoneInfo("Europe/Moscow")), start, end)
+    )
+    total["general_expenses"] += total["yandex_general_expenses"] + total["ozon_general_expenses"]
     total["losses"] = sum(
         x["amount"] for x in losses if in_period(x["date"], start, end)
     )

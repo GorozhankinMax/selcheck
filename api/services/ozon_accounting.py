@@ -2,6 +2,7 @@
 import os
 import hashlib
 import json
+import re
 from collections import defaultdict
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -276,6 +277,21 @@ def fee_target(fee, lines):
     return None
 
 
+def general_charge(fee):
+    return (fee.get("kind") == "NON_ITEM" and fee.get("currency") == "RUB"
+            and not fee.get("skus")
+            and not re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+", str(fee.get("number") or "")))
+
+
+def incomplete_orders(db, client, pending):
+    ids = set()
+    for fee in pending:
+        post = record(db, client, "posting", fee.get("number") or "")
+        if post:
+            ids.update(oid for line in post.data["lines"].values() for oid in line["ids"])
+    return ids
+
+
 def distribute(db, client, charges, day=""):
     """Return actual net accrual per tracked order, excluded and unassigned totals."""
     tracked = defaultdict(int)
@@ -304,6 +320,8 @@ def distribute(db, client, charges, day=""):
             excluded += fee["minor"]
         else:
             tracked[target] += fee["minor"]
+    for oid in incomplete_orders(db, client, review):
+        tracked.pop(oid, None)
     return tracked, excluded, review
 
 

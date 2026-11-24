@@ -44,10 +44,14 @@ export function OzonConnection({products, settings}: {products:Row[], settings:R
       <button className="primary full" disabled={busy||!products.some(p=>p.ozon_links?.length)}>{busy?"Запускаю…":"Сохранить остатки и начать учет"}</button>
     </form>}
     {accounting?.active && <section className="delivery-extras"><h3>Учет Ozon включен</h3>
-      <MarketplaceStatus products={products.filter(p=>accounting.stock[p.id]).map(p=>({...p,stock:accounting.stock[p.id],shared_own:accounting.shared_own?.[p.id]}))} orders={accounting.recent_orders??[]} warehouse="FBO Ozon"/>
+      <MarketplaceStatus products={products.filter(p=>accounting.stock[p.id]).map(p=>({...p,stock:accounting.stock[p.id],shared_own:accounting.shared_own?.[p.id]}))} orders={accounting.recent_orders??[]} warehouse="FBO Ozon" reload={async()=>setAccounting(await api(statusPath))}/>
       <p>Проверка каждые 5 минут. Последняя загрузка · {accounting.progress.at ? new Date(accounting.progress.at).toLocaleString("ru-RU") : "ожидается"}</p>
       <p>Начисления вне новой партии · {rub(accounting.progress.excluded || 0)}</p>
       {accounting.error && <p role="alert">{accounting.error}</p>}
+      {accounting.progress.finance_error && <p className="error" role="alert">{accounting.progress.finance_error}</p>}
+      <details><summary>Общие начисления и расходы Ozon</summary><p className="muted">Включены один раз в общий результат, без распределения по товарам. День начала учета остается на сверке.</p>
+        {(accounting.progress.general??[]).map((f:Row,i:number)=><p key={i}>{f.date} · {f.number||f.type} · {rub(f.minor)}</p>)}
+      </details>
       <button disabled={busy} onClick={()=>update(()=>api("/integrations/ozon/sync",{method:"POST"}))}>Синхронизировать сейчас</button>
       {(accounting.progress.issues ?? []).map((i:Row)=><article className="line-block" key={i.ref}><b>{i.number || i.ref}</b><p>{i.message}</p>
         {i.cancel && <><button disabled={busy} onClick={()=>update(()=>command("ozon.cancel.resolve",{ref:i.ref,after_ship:false}))}>Отмена до отгрузки</button>

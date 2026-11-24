@@ -160,13 +160,28 @@ def tick(client):
     since = date.fromisoformat(progress.get("cursor",str(first)))
     until = min(since+timedelta(days=27),today)
     charges = None
-    if job:
-        charges = reports.collect(job["id"])
-    else:
-        report_start = date.fromisoformat(progress.get("report_cursor",str(first)))
-        report_end = min(report_start+timedelta(days=27),today)
-        job = {"id":reports.generate(config,str(report_start),str(report_end)),
-               "from":str(report_start),"to":str(report_end)}
+    finance_error = None
+    try:
+        if job:
+            charges = reports.collect(job["id"])
+        else:
+            report_start = date.fromisoformat(progress.get("report_cursor",str(first)))
+            report_end = min(report_start+timedelta(days=27),today)
+            job = {"id":reports.generate(config,str(report_start),str(report_end)),
+                   "from":str(report_start),"to":str(report_end)}
+        if charges is not None:
+            settlements = reports.settlements(charges)
+            charges = reports.identify([r for r in charges
+                if job["from"] <= reports.transaction_day(r) <= job["to"]])
+            seen = {}
+            for r in charges:
+                ref = str(r.get("transactionId") or "")
+                if not ref or (ref in seen and seen[ref] != r):
+                    fail("Неоднозначный ID финансовой операции")
+                seen[ref] = r
+    except Exception as e:
+        charges = None
+        finance_error = str(e.detail) if isinstance(e,HTTPException) else "Не удалось обработать финансовый отчет Яндекса"
     numbers = {str(r["orderId"]) for r in (charges or []) if r.get("orderId") and str(r["orderId"]).isdigit()}
     posts,returns,errors = gather(config,str(since),str(until),known,numbers)
     if progress.get("caught_up") and until < today-timedelta(days=1):
@@ -204,6 +219,10 @@ def tick(client):
                 continue
             if kind and ledger.record(db,client,"returned",ref):
                 continue
+            if kind and not event["final"] and config.get("model") == "FBS":
+                issues.append({"ref":ref,"number":event.get("number"),"return":True,
+                               "message":"Возврат ожидает фактического приема и проверки продавцом"})
+                continue
             if pids & blocked:
                 issues.append({"ref":ref,"message":"Ожидает сверки более ранней операции"})
                 continue
@@ -221,25 +240,13 @@ def tick(client):
         report_cursor = progress.get("report_cursor",str(first))
         if charges is not None:
             ledger.save(db,client,"settlements",job["from"],
-                        {"to":job["to"],"items":reports.settlements(charges)})
+                        {"to":job["to"],"items":settlements})
             # Payment reports overlap by payout date. Own operations strictly by
             # transaction date and replace the full window, including deletions.
-            charges = reports.identify([r for r in charges
-                if job["from"] <= reports.transaction_day(r) <= job["to"]])
             for old_row in rows(db,YandexRecord,client=client,kind="transaction"):
                 if job["from"] <= reports.transaction_day(old_row.data) <= job["to"]:
                     db.delete(old_row)
             db.flush()
-            seen = {}
-            for r in charges:
-                # campaignIds scopes generation. partnerId is a DIFFERENT
-                # identifier (seller shop ID); business-wide rows can omit it.
-                ref = str(r.get("transactionId") or "")
-                if not ref:
-                    fail("В финансовом отчете нет ID транзакции")
-                if ref in seen and seen[ref] != r:
-                    fail("Несколько различных строк с одним ID транзакции: нужна проверка отчета")
-                seen[ref] = r
             for ref,r in seen.items():
                 ledger.save(db,client,"transaction",ref,r)
             end = date.fromisoformat(job["to"])
@@ -247,7 +254,7 @@ def tick(client):
             old = ledger.record(db,client,"control","report")
             if old:
                 db.delete(old)
-        else:
+        elif job:
             ledger.save(db,client,"control","report",job)
         db.flush()
         excluded,pending = reconcile(db,client,config)
@@ -256,12 +263,13 @@ def tick(client):
         ledger.save(db,client,"control","progress",{"at":now.isoformat(),"cursor":str(cursor),
             "caught_up":progress.get("caught_up") or until >= today,
             "report_cursor":report_cursor,"issues":issues,"pending":pending,"excluded":excluded,
-            "report_waiting":charges is None,"error":None})
+            "report_waiting":charges is None,"finance_error":finance_error,"error":None})
         for process in ("orders","finance"):
             state = get(db,Integration,("yandex",process))
-            state.status = "CONNECTED"
-            state.last_synced_at = now
-            state.error = None
+            state.status = "ERROR" if process == "finance" and finance_error else "CONNECTED"
+            if process == "orders" or charges is not None:
+                state.last_synced_at = now
+            state.error = finance_error if process == "finance" else None
 
 
 def sync():

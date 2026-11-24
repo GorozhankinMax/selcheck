@@ -1,8 +1,22 @@
 """Shared legacy own-warehouse pool. All callers hold the accounting writer lock."""
 from api.db.models import Setting, OzonRecord, YandexRecord
-from .common import rows, fail, stamp
+from .common import rows, fail, stamp, integer, audit
 
 PREFIX = "legacy_own_stock_"
+
+
+def set_quantity(db, user, payload):
+    pid = integer(payload["product_id"], 1)
+    quantity = integer(payload["quantity"])
+    pool = get_pool(db, pid)
+    if not pool:
+        fail("Учет старого остатка товара еще не запущен")
+    before = dict(pool.value)
+    if before["quantity"] != integer(payload["expected"]):
+        fail("Остаток изменился после загрузки. Обновите данные и повторите сверку")
+    adjust(db, pid, quantity - before["quantity"])
+    audit(db, user, "products", pid, "Сверка общего старого остатка", before=before, after=dict(pool.value))
+    return {"ok":True,"quantity":quantity}
 
 
 def get_pool(db, pid):
