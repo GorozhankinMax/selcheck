@@ -9,7 +9,7 @@ from test_yandex_accounting import prepare, post
 
 
 def test_business_order_uses_order_id_and_exact_timestamp(monkeypatch):
-    raw={'id':64578143683,'status':'PROCESSING','currency':'RUR',
+    raw={'id':64578143683,'creationDate':'2026-11-15','status':'PROCESSING','currency':'RUR',
          'items':[{'shopSku':'bag','count':1,'prices':[{'type':'BUYER','costPerItem':2990}]}]}
     monkeypatch.setattr(yandex_sync.feed,'postings',lambda *a:[raw])
     monkeypatch.setattr(yandex_sync.feed,'returns',lambda *a:[])
@@ -20,6 +20,20 @@ def test_business_order_uses_order_id_and_exact_timestamp(monkeypatch):
     assert posts[0]['number']=='64578143683'
     assert posts[0]['date']=='2026-11-15T07:03:30.342000+03:00'
     assert posts[0]['items'][0]['quantity']==1
+
+
+def test_historical_order_requests_explicit_creation_dates(monkeypatch):
+    raw = {'id':123,'creationDate':'2026-10-03','status':'DELIVERED','currency':'RUR',
+           'items':[{'shopSku':'bag','count':1,'prices':[{'type':'BUYER','costPerItem':2990}]}]}
+    monkeypatch.setattr(yandex_sync.feed,'postings',lambda *a:[raw])
+    monkeypatch.setattr(yandex_sync.feed,'returns',lambda *a:[])
+    def pages(method, path, key, params, body):
+        assert body['dates'] == {'creationDateFrom':'2026-10-03','creationDateTo':'2026-10-04'}
+        return [{'orderId':123,'campaignId':10,'creationDate':'2026-10-03T12:00:00+03:00'}]
+    monkeypatch.setattr(yandex_sync.feed,'pages',pages)
+    posts, _, errors = yandex_sync.gather({'campaign':10,'business':20,'model':'FBS'},'2026-11-22','2026-11-24',set())
+    assert not errors
+    assert posts[0]['date'] == '2026-10-03T12:00:00+03:00'
 
 
 def test_recent_orders_include_old_and_pending_without_guessing(setup,monkeypatch):

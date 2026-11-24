@@ -55,12 +55,22 @@ def gather(config, since, until, known, financial_numbers=()):
                 found[number] = r
     # Statistics expose only a calendar date; get exact order creation timestamps.
     exact = {}
-    ids = [int(n) for n in found]
-    for offset in range(0,len(ids),50):
-        for r in feed.pages("POST",f"/v1/businesses/{config['business']}/orders","orders",{"limit":50},
-                {"campaignIds":[config["campaign"]],"orderIds":ids[offset:offset+50],"fake":False}):
-            if r["campaignId"] == config["campaign"]:
-                exact[str(r["orderId"])] = r["creationDate"]
+    windows = defaultdict(list)
+    for number, order in found.items():
+        created = date.fromisoformat(order["creationDate"][:10])
+        windows[created.toordinal() // 28].append((int(number), created))
+    for entries in windows.values():
+        # Without explicit dates this endpoint silently excludes orders older
+        # than 30 days, even when their IDs are explicitly requested.
+        dates = {"creationDateFrom":str(min(d for _, d in entries)),
+                 "creationDateTo":str(max(d for _, d in entries)+timedelta(days=1))}
+        ids = [number for number, _ in entries]
+        for offset in range(0,len(ids),50):
+            for r in feed.pages("POST",f"/v1/businesses/{config['business']}/orders","orders",{"limit":50},
+                    {"campaignIds":[config["campaign"]],"orderIds":ids[offset:offset+50],
+                     "dates":dates,"fake":False}):
+                if r["campaignId"] == config["campaign"]:
+                    exact[str(r["orderId"])] = r["creationDate"]
     posts, errors = [], []
     for number,r in found.items():
         try:
