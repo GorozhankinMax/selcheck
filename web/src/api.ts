@@ -1,5 +1,6 @@
 export type Row = Record<string, any>;
 export type State = {
+  return_inbox?: Row[];
   user: Row;
   products: Row[];
   orders: Row[];

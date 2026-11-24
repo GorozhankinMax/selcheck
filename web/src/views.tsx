@@ -1,4 +1,5 @@
 import { OzonConnection } from "./ozon";
+import { ReturnInbox } from "./return-inbox";
 import { YandexConnection } from "./yandex";
 import { ShipmentDocuments } from "./shipment-documents";
 import { useEffect, useState, ReactNode } from "react";
@@ -116,7 +117,7 @@ function OrderCard({
     </div>
   );
 }
-export function Home({ data, go, open, periodControl }: ViewProps) {
+export function Home({ data, go, open, periodControl, reload }: ViewProps) {
   const r = data.report;
   const pending = data.orders.filter((o) => o.internal_status === "RESERVED");
   return (
@@ -134,6 +135,7 @@ export function Home({ data, go, open, periodControl }: ViewProps) {
           </button>
         }
       />
+      <ReturnInbox initial={data.return_inbox} admin={data.user.role==="admin"} reload={reload}/>
       <Card className="today-card">
         <div className="section-label">
           <span className="live-dot" />

@@ -131,6 +131,9 @@ def sync():
             issues = []
             blocked = set()
             decisions = {d.ref:d.data for d in rows(db, OzonRecord,client=client,kind="decision")}
+            for _,kind,ref,event in events:
+                if kind:
+                    ledger.save(db,client,"event_return",ref,event)
             events = [(stamp(decisions[ref]["date"]), kind, ref, {**event, **decisions[ref], "final":True})
                       if kind and ref in decisions else (t,kind,ref,event) for t,kind,ref,event in events]
             events.sort(key=lambda x:(x[0] or now, x[1], x[2]))

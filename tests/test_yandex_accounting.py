@@ -125,7 +125,7 @@ def test_two_new_units_financial_rows_are_counted_once(setup, monkeypatch):
 
 def test_general_advertising_only_changes_business_total(setup, monkeypatch):
     _, _, sessions, now = prepare(setup, monkeypatch)
-    day = (now + timedelta(days=1)).date().isoformat()
+    day = (now.astimezone(sync.TZ) + timedelta(days=1)).date().isoformat()
     with sessions.begin() as db:
         ledger.save(db, "yandex-business/20", "points", day[:7], {
             "general":[{"date":day, "minor":-12345}], "summary":{"net":0}})

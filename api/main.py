@@ -14,6 +14,7 @@ from api.services.common import *
 from api.adapters import mock
 from api import auth
 from api.services import old_stock
+from api.services import return_inbox
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
@@ -38,6 +39,7 @@ app = FastAPI(title="SelCheck", version="0.1.0", lifespan=lifespan)
 from api.yandex_routes import router as yandex_router
 app.include_router(yandex_router)
 COMMANDS = {
+    "marketplace.return.receive": return_inbox.receive,
     "legacy.stock.set": old_stock.set_quantity,
     "product.save": catalog.product,
     "settings.save": catalog.settings,
@@ -126,7 +128,7 @@ def command(body: Action, request: Request):
         with Session.begin() as db:
             lock(db)
             user = auth.current(request, db)
-            if (body.action in ["settings.save", "user.save", "legacy.stock.set"] or body.action.startswith(("ozon.", "yandex."))) and user.role != "admin":
+            if (body.action in ["settings.save", "user.save", "legacy.stock.set", "marketplace.return.receive"] or body.action.startswith(("ozon.", "yandex."))) and user.role != "admin":
                 raise HTTPException(403, "Нужны права администратора")
             old = db.get(Command, body.key)
             if old:
@@ -321,6 +323,13 @@ def ozon_sync_now(request: Request):
     return ozon_progress(request)
 
 
+@app.get("/api/returns")
+def returns_inbox(request: Request):
+    with Session() as db:
+        auth.current(request,db)
+        return {"items":return_inbox.pending(db)}
+
+
 @app.get("/api/state")
 def state(
     request: Request,
@@ -410,6 +419,7 @@ def state(
             )
         return {
             "user": serialize(user),
+            "return_inbox": return_inbox.pending(db),
             "products": products,
             "orders": oo,
             "shipments": ss,
