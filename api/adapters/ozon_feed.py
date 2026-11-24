@@ -105,6 +105,8 @@ def returns_since(start, end):
             "выставлен на продажу": "fbo", "возвращен в продажу": "fbo",
             "возвращён в продажу": "fbo", "возвращен в сток": "fbo",
         }.get(name) if logistic.get("final_moment") else None
+        if logistic.get("final_moment") and visual.get("sys_name") == "ReturnedToOzon":
+            destination = "fbo"
         product = r["product"]
         yield {"id": str(r["id"]), "number": r["posting_number"], "sku": str(product["sku"]),
                "offer": product.get("offer_id"), "qty": integer(product["quantity"], 1),

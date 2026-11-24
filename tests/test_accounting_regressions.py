@@ -128,3 +128,54 @@ def test_shared_stock_correction_sets_not_adds_and_rejects_stale_or_unauthorized
         assert get_pool(db,1).value['quantity']==5
         assert get_pool(db,1).value['initial']==1
         assert ledger.record(db,'store','stock',1).data['fbs']==5
+
+def test_two_ozon_returns_then_fbo_resale_keep_stock_and_cost(setup,monkeypatch):
+    from api.services import inventory
+    from api.adapters import ozon_feed as feed
+    from api.db.models import Order
+    _,_,_,sessions=prepare_ozon(setup,monkeypatch)
+    now=stamp()
+    with sessions.begin() as db:
+        from api.services import old_stock
+        old_stock.adjust(db,1,-1)
+    def p(n,seconds,state='cancelled',scheme='fbs'):
+        return {**post(n,now+timedelta(seconds=seconds),scheme=scheme),'status':state,'after_ship':state=='cancelled'}
+    raw=[]
+    for n,seconds in [('refusal-a',4),('refusal-b',6)]:
+        raw.append({'id':n,'posting_number':n,'schema':'Fbs','product':{'sku':'bag','offer_id':'bag','quantity':1},
+            'visual':{'status':{'sys_name':'ReturnedToOzon','display_name':'На складе Ozon'}},
+            'logistic':{'return_date':(now+timedelta(seconds=seconds-1)).isoformat(),
+                        'final_moment':(now+timedelta(seconds=seconds)).isoformat()}})
+    monkeypatch.setattr(feed,'pages',lambda *a,**k:iter(raw))
+    returns=list(feed.returns_since(now,now+timedelta(seconds=10)))
+    assert all(r['destination']=='fbo' for r in returns)
+    posts=[p('bought',1,'delivered'),p('refusal-a',2),p('refusal-b',3),p('resale',5,'delivering','fbo')]
+    events=[(stamp(p['date']),0,p['number'],p) for p in posts]+[(stamp(r['date']),1,r['id'],r) for r in returns]
+    monkeypatch.setattr(ozon_sync,'gather',lambda *a:(sorted(events,key=lambda x:x[:3]),[]))
+    ozon_sync.sync();ozon_sync.sync()
+    with sessions() as db:
+        stock=inventory.stock(db,1)
+        assert stock['available']==97
+        assert stock['MARKETPLACE_WAREHOUSE']==1
+        assert stock['CUSTOMER_DELIVERY']==1
+        assert len(rows(db,Order))==4
+        assert sorted(o.internal_status for o in rows(db,Order))==['BOUGHT','DELIVERY','RETURNED','RETURNED']
+        assert not ledger.record(db,'store','control','progress').data['issues']
+        assert len([e for e in economics.calculate(db)[0] if e['cost']])==1
+
+
+def test_profit_breakdown_explains_sold_order_and_two_refusals():
+    def entry(status,profit,fees,revenue=0):
+        return {'order_id':status,'external':'store/number/sku/0','status':status,
+          'ordered_units':1,'bought_units':int(status=='BOUGHT'),'ordered':574400,'revenue':revenue,
+          'cost':215783 if status=='BOUGHT' else 0,'fees':fees,'tax':34464 if status=='BOUGHT' else 0,
+          'expenses':0,'promotion':0,'profit':profit,'preliminary':True}
+    summary=economics.totals([entry('BOUGHT',17558,306595,574400),
+        entry('CANCELLED',-21892,21892),entry('RETURNED',-23842,23842)])
+    assert summary['profit']==-28176
+    assert summary['bought_profit']==17558
+    assert summary['exception_profit']==-45734
+    assert summary['bought_fees']==306595
+    assert summary['exception_fees']==45734
+    assert summary['exception_units']==2 and len(summary['orders'])==3
+    assert summary['profit']==summary['bought_profit']+summary['exception_profit']+summary['other_profit']

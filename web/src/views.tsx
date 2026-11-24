@@ -484,8 +484,9 @@ export function Products({ data, go, open }: ViewProps) {
           <span className="product-copy">
             <b>{p.name}</b>
             <strong>
-              {p.stock.available} <small>шт. доступно</small>
+              {p.stock.available+p.stock.MARKETPLACE_WAREHOUSE} <small>шт. на складах</small>
             </strong>
+            <small>У вас: {p.stock.available} · Маркетплейсы: {p.stock.MARKETPLACE_WAREHOUSE}</small>
             <small>
               {p.stock.CHINA_IN_TRANSIT > 0
                 ? `${p.stock.CHINA_IN_TRANSIT} в пути · `
@@ -531,15 +532,27 @@ function Economy({ x }: { x: Row }) {
           sub={`${x.bought_units} шт.`}
         />
         <Metric
-          label="Прибыль товара"
+          label="Итог товара за период"
           value={<Money value={x.profit} />}
           sub={`Маржа ${Number(x.margin).toFixed(1)}%`}
         />
       </div>
       <div className="detail-line">
-        <span>Прибыль / шт.</span>
-        <Money value={x.bought_units ? x.profit / x.bought_units : 0} />
+        <span>Прибыль выкупленного / шт.</span>
+        <Money value={x.bought_units ? x.bought_profit / x.bought_units : 0} />
       </div>
+      <p className="muted">Итог включает расходы отказов и возвратов за выбранный период. Реклама без привязки к заказу учитывается в общем итоге бизнеса.</p>
+      <div className="detail-line"><span>Прибыль выкупленных заказов · {x.bought_units} шт.</span><Money value={x.bought_profit??0}/></div>
+      <div className="detail-line"><span>Результат отказов и возвратов · {x.exception_units??0} шт.</span><Money value={x.exception_profit??0}/></div>
+      {!!x.other_profit&&<div className="detail-line"><span>Начисления остальных заказов</span><Money value={x.other_profit}/></div>}
+      <details><summary>По заказам · {x.orders?.length??0}</summary>
+        {(x.orders??[]).map((o:Row,i:number)=><article className="line-block" key={o.order_id+"/"+i}>
+          <b>{o.external?.split("/").slice(-3,-2).join("")||"Заказ № "+o.order_id}</b>
+          <p>{statuses[o.status]||o.status} · {o.ordered_units} шт.</p>
+          {o.accrual_pending&&<p className="muted">Начисления не подтверждены полностью; расчет предварительный.</p>}
+          {[["Выручка","revenue"],["Себестоимость","cost"],["Расходы площадки","fees"],["Расчетный налог","tax"],["Относимые расходы","expenses"],["Результат заказа","profit"]].map(([label,key])=><div className="detail-line" key={key}><span>{label}</span><Money value={o[key]??0}/></div>)}
+        </article>)}
+      </details>
       <details>
         <summary>Из чего складывается прибыль</summary>
         {[
@@ -579,7 +592,7 @@ export function ProductDetail({ data, id, go, open }: ViewProps) {
       />
       <Card>
         <div className="stock-hero">
-          <span>Доступно к продаже</span>
+          <span>Доступно на вашем складе</span>
           <strong>
             {p.stock.available}
             <small> шт.</small>
@@ -596,6 +609,8 @@ export function ProductDetail({ data, id, go, open }: ViewProps) {
             ))}
         </div>
         <p className="muted">Доступно = собственный склад − резерв</p>
+        <div className="detail-line"><span>На складе маркетплейсов</span><b>{p.stock.MARKETPLACE_WAREHOUSE} шт.</b></div>
+        <div className="detail-line"><span>Всего доступно на складах</span><b>{p.stock.available+p.stock.MARKETPLACE_WAREHOUSE} шт.</b></div>
       </Card>
       <div className="two">
         <button

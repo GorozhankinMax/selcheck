@@ -98,6 +98,9 @@ def calculate(db):
                     "product_id": i.product_id,
                     "account_id": o.account_id,
                     "marketplace": accounts[o.account_id].marketplace,
+                    "status": o.internal_status,
+                    "external": o.external_order_id,
+                    "accrual_pending": accrual_pending,
                     "date": o.ordered_at,
                     "bought_at": o.bought_at,
                     "ordered_units": i.quantity,
@@ -206,6 +209,17 @@ def totals(entries):
         str(Decimal(out["profit"]) * 100 / out["revenue"]) if out["revenue"] else "0"
     )
     out["preliminary"] = any(x["preliminary"] for x in entries if x["bought_units"])
+    bought = [x for x in entries if x["bought_units"]]
+    exceptions = [x for x in entries if x.get("status") in ("CANCELLED", "RETURNED")]
+    other = [x for x in entries if not x["bought_units"] and x.get("status") not in ("CANCELLED", "RETURNED")]
+    out["bought_profit"] = sum(x["profit"] for x in bought)
+    out["exception_profit"] = sum(x["profit"] for x in exceptions)
+    out["other_profit"] = sum(x["profit"] for x in other)
+    out["exception_units"] = sum(x["ordered_units"] for x in exceptions)
+    out["bought_fees"] = sum(x["fees"] for x in bought)
+    out["exception_fees"] = sum(x["fees"] for x in exceptions)
+    out["orders"] = [{k:x.get(k) for k in ("order_id","external","status","ordered_units","bought_units",
+        "revenue","cost","fees","tax","expenses","profit","accrual_pending")} for x in entries]
     return out
 
 
