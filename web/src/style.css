@@ -1,4 +1,15 @@
 @import url("https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;650;700;750;800&display=swap");
+.profit-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.profit-heading .metric { min-width:0; }
+.tax-toggle { display:inline-flex; align-items:center; gap:6px; flex-shrink:0; width:auto; padding:9px 10px; border:1px solid #4e7064; border-radius:10px; background:#213d34; color:#c8ebdc; font:inherit; font-size:12px; cursor:pointer; }
+.tax-toggle:hover { background:#2b4d42; }
+.tax-toggle:focus-visible { outline:2px solid #79c5ff; outline-offset:3px; }
+.tax-chevron.open { transform:rotate(90deg); }
+.profit-tax-details { margin-top:18px; padding-top:8px; border-top:1px solid #466457; }
+.profit-tax-details .detail-line { gap:12px; }
+.profit-tax-details .detail-line b { flex-shrink:0; }
+.profit-tax-details p { margin-bottom:0; font-size:12px; line-height:1.6; color:#b6cec2; }
+@media (max-width:360px) { .profit-heading { flex-wrap:wrap; } .tax-toggle { margin-left:auto; } }
 :root {
   font-family:
     Manrope,

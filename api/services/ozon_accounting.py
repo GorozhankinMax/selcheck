@@ -299,7 +299,9 @@ def distribute(db, client, charges, day=""):
     review = []
     counts = defaultdict(int)
     for fee in charges:
-        signature = hashlib.sha256(json.dumps([day, fee], sort_keys=True).encode()).hexdigest()
+        # Tax metadata must not invalidate existing fee-allocation decisions.
+        identity = {k:v for k,v in fee.items() if k != "tax_components"}
+        signature = hashlib.sha256(json.dumps([day, identity], sort_keys=True).encode()).hexdigest()
         counts[signature] += 1
         ref = signature + "-" + str(counts[signature])
         fee = {**fee, "ref": ref}

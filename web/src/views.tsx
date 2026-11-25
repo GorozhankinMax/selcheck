@@ -19,6 +19,7 @@ import {
   ArrowLeft,
   ClipboardCheck,
   Download,
+  ReceiptText,
 } from "lucide-react";
 import {
   Row,
@@ -1033,6 +1034,7 @@ export function OrderDetail({ data, id, open, act, go }: ViewProps) {
 }
 export function Finances({ data, open, go, act, reload }: ViewProps) {
   const [tab, setTab] = useState("economy");
+  const [taxOpen, setTaxOpen] = useState(false);
   const [fileError,setFileError]=useState("");
   async function attach(id:number,file?:File){ if(!file)return; setFileError(""); const fd=new FormData(); fd.append("file",file); try { await api(`/expenses/${id}/document`,{method:"POST",body:fd}); await reload?.(); } catch(error) {setFileError((error as Error).message);} }
   const r = data.report,
@@ -1053,6 +1055,7 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
       {tab === "economy" && (
         <>
           <Card className="profit-card">
+            <div className="profit-heading">
             <Metric
               label="Чистая прибыль бизнеса"
               value={<Money value={t.net_profit} />}
@@ -1062,6 +1065,19 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
                   : "Без вычета налога"
               }
             />
+              <button type="button" className="tax-toggle" aria-expanded={taxOpen} aria-controls="profit-tax-estimate" onClick={() => setTaxOpen(!taxOpen)}>
+                <ReceiptText size={16} aria-hidden="true" />
+                <span>Налог</span>
+                <ChevronRight size={14} aria-hidden="true" className={taxOpen ? "tax-chevron open" : "tax-chevron"} />
+              </button>
+            </div>
+            <div id="profit-tax-estimate" className="profit-tax-details" hidden={!taxOpen}>
+              <div className="detail-line"><span>Примерный налог · Ozon + Яндекс</span><b>≈ {rub(t.tax)}</b></div>
+              <div className="detail-line"><span>Ozon</span><b>{rub(t.tax_by_marketplace?.ozon ?? 0)}</b></div>
+              <div className="detail-line"><span>Яндекс Маркет</span><b>{rub(t.tax_by_marketplace?.yandex ?? 0)}</b></div>
+              <p className="muted">Только новые товары. Без Авито, месячных премий и уменьшения на страховые взносы. Из прибыли не вычитается.</p>
+              {!!t.tax_missing_orders && <p className="muted">Оценка неполная: ожидаем расшифровку оплаты по {t.tax_missing_orders} заказам.</p>}
+            </div>
           </Card>
           <Card>
             {[
@@ -1077,15 +1093,6 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
                 <b>{rub(t[key])}</b>
               </div>
             ))}
-          </Card>
-          <Card>
-            <details>
-              <summary>Налог Ozon и Яндекса · {rub(t.tax)}</summary>
-              <p className="muted">Расчетный налог показан отдельно и не вычитается из прибыли. Авито в расчет не входит.</p>
-              <div className="detail-line"><span>Ozon</span><b>{rub(t.tax_by_marketplace?.ozon ?? 0)}</b></div>
-              <div className="detail-line"><span>Яндекс Маркет</span><b>{rub(t.tax_by_marketplace?.yandex ?? 0)}</b></div>
-              <div className="detail-line"><span>Всего</span><b>{rub(t.tax)}</b></div>
-            </details>
           </Card>
           {[
             ["По товарам", "product_id"],

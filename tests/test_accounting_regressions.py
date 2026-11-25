@@ -212,7 +212,7 @@ def test_positive_accrual_before_buyout_is_not_profit(setup,monkeypatch,source):
         assert result['pending_accrual']==0 and result['bought_units']==1
         assert result['financial_state']=='ready'
         assert result['profit']==279000-result['cost']
-        assert result['tax']==6000
+        assert result['tax']==0 and result['tax_missing']
         # Refusal costs still reduce the product result.
         order.internal_status='CANCELLED';ledger.save(db,name,'control','net',{str(order.id):-21892})
         db.flush()

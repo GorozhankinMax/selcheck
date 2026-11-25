@@ -8,7 +8,7 @@ from threading import Lock
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from api.adapters import ozon_feed as feed
-from api.db.models import OzonRecord, User, Integration
+from api.db.models import OzonRecord, User, Integration, Order
 from api.db.session import Session, lock
 from .common import rows, get, stamp
 from . import ozon_accounting as ledger
@@ -114,6 +114,11 @@ def sync():
             known = {p.ref for p in rows(db, OzonRecord, client=client, kind="posting")}
             state = ledger.record(db, client, "control", "progress")
             progress = state.data if state else {}
+            bought_numbers = {o.external_order_id.split("/")[1] for o in rows(db, Order, sync_source="ozon", internal_status="BOUGHT")
+                              if o.external_order_id and o.external_order_id.startswith(client + "/")}
+            tax_backfill = sorted(s.ref for s in rows(db, OzonRecord, client=client, kind="day")
+                if s.data.get("tax_schema_version") != 1 and any(
+                    f.get("number") in bought_numbers and f.get("kind") == "POSTING" for f in s.data.get("charges", [])))
         now = stamp()
         tz = ZoneInfo("Europe/Moscow")
         first = min(stamp(v["as_of"]).astimezone(tz).date() for v in config["opening"].values())
@@ -121,6 +126,8 @@ def sync():
         # Catch up one day per tick, then re-read today and rotate through older
         # days so that Ozon's corrections replace the original full-day snapshot.
         day = min(date.fromisoformat(progress.get("next", str(first))), today)
+        if tax_backfill:
+            day = min(date.fromisoformat(tax_backfill[0]), today)
         events, charges = gather(config, now, day, known)
         with Session.begin() as db:
             lock(db)
@@ -178,7 +185,7 @@ def sync():
                         for loc in ([lane] if lane else ["fbo"]):
                             blocked.add((pid, loc))
             if charges is not None:
-                ledger.save(db, client, "day", day.isoformat(), {"charges": charges})
+                ledger.save(db, client, "day", day.isoformat(), {"charges": charges, "tax_schema_version":1})
             # Reconcile complete day snapshots with persistent posting allocations.
             net = defaultdict(int)
             excluded = 0

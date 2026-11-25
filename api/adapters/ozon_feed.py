@@ -126,6 +126,20 @@ def daily(day):
                        "skus": skus, "minor": money(abs(value).normalize()) * (-1 if value < 0 else 1),
                        "currency": total["currency"], "type": a.get("accrual_id"),
                        "scheme": (a.get("posting") or {}).get("delivery_schema")}
+        tax_components = []
+        for product in products:
+            commission = product.get("commission") or {}
+            buyer, coinvestment = commission.get("sale_price"), commission.get("coinvestment")
+            # Ozon accrual rows normally contain one unit. Do not guess whether
+            # a multi-unit price field is a unit price or a line total.
+            if (product.get("quantity") != 1 or not buyer or not coinvestment
+                    or buyer.get("currency") != "RUB" or coinvestment.get("currency") != "RUB"):
+                continue
+            cash = Decimal(str(buyer["amount"])) + Decimal(str(coinvestment["amount"]))
+            tax_components.append({"sku":str(product["sku"]),
+                "cash_minor":money(abs(cash).normalize()) * (-1 if cash < 0 else 1)})
+        if tax_components:
+            fee["tax_components"] = tax_components
         # Accept product-level breakdown only when every subtotal reconciles to
         # the authoritative signed daily amount. Never add child services twice.
         parts = []

@@ -17,6 +17,8 @@ def in_period(date, start, end):
 
 def calculate(db):
     cfg = config(db)
+    from .tax_estimate import bases
+    marketplace_tax_bases = bases(db)
     rate = Decimal(str(cfg.get("tax_bps", 600))) / 10000
     orders = rows(db, Order)
     accounts = {x.id: x for x in rows(db, Account)}
@@ -89,6 +91,10 @@ def calculate(db):
                 else o.actual_minor or 0
             )
         )
+        tax_missing = False
+        if o.sync_source in ("ozon", "yandex") and o.tax_base_minor is None:
+            tax_missing = bought and o.id not in marketplace_tax_bases
+            tax_base = max(marketplace_tax_bases.get(o.id, 0), 0)
         taxes = (
             split(rounded(Decimal(tax_base) * rate), weights)
             if bought and accounts[o.account_id].marketplace in ("ozon", "yandex")
@@ -121,6 +127,7 @@ def calculate(db):
                     "cost": rounded(cost),
                     "fees": charges[ix] * (1 if fees[o.id] >= 0 else -1),
                     "tax": taxes[ix],
+                    "tax_missing": tax_missing,
                     "expenses": 0,
                     "promotion": 0,
                     "preliminary": not o.finance_final
@@ -272,6 +279,7 @@ def report(db, start, end, calculated=None):
         mp: sum(x["tax"] for x in selected if x["marketplace"] == mp)
         for mp in ("ozon", "yandex")
     }
+    total["tax_missing_orders"] = len({x["order_id"] for x in selected if x.get("tax_missing")})
     total["general_expenses"] = sum(
         e.amount_minor for e in unapplied if in_period(e.date, start, end)
     )
