@@ -377,7 +377,7 @@ def state(
             data = serialize(p)
             data["ozon_links"] = [serialize(x) for x in rows(db, OzonLink, product_id=p.id, client_id=os.getenv("OZON_CLIENT_ID", "").strip())]
             data["yandex_links"] = [serialize(x) for x in rows(db, YandexLink, product_id=p.id)]
-            data["stock"] = inventory.stock(db, p.id)
+            data["stock"] = inventory.display_stock(db, p.id)
             data["planning"] = economics.procurement(db, p)
             batches = []
             total = Decimal(0)

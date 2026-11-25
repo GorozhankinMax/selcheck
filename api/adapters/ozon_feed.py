@@ -111,7 +111,7 @@ def returns_since(start, end):
         yield {"id": str(r["id"]), "number": r["posting_number"], "sku": str(product["sku"]),
                "offer": product.get("offer_id"), "qty": integer(product["quantity"], 1),
                "date": date, "destination": destination, "label": name, "final": bool(logistic.get("final_moment")),
-               "scheme": str(r.get("schema", "")).lower()}
+               "scheme": str(r.get("schema", "")).lower(), "pickup_status":visual.get("sys_name")}
 
 
 def daily(day):

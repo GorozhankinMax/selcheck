@@ -27,6 +27,25 @@ def stock(db, pid):
     return x
 
 
+def display_stock(db, pid):
+    # Legacy units deliberately have no new-batch cost or Movement records.
+    # Add them only to read models, never to the stock used for new-unit allocation.
+    from . import old_stock
+    x = stock(db,pid)
+    pool = old_stock.get_pool(db,pid)
+    own = pool.value["quantity"] if pool else 0
+    marketplace = 0
+    for cls in (OzonRecord,YandexRecord):
+        active = {r.client for r in rows(db,cls,kind="control",ref="start")}
+        for row in rows(db,cls,kind="stock",ref=str(pid)):
+            if row.client in active:
+                marketplace += row.data.get("fbo",0)
+    return {**x,"legacy_own":own,"legacy_marketplace":marketplace,
+        "own_total":x["OWN_WAREHOUSE"]+own,"own_available_total":x["available"]+own,
+        "marketplace_total":x["MARKETPLACE_WAREHOUSE"]+marketplace,
+        "available_total":x["available"]+own+x["MARKETPLACE_WAREHOUSE"]+marketplace}
+
+
 def move(
     db, user, pid, loc, qty, reason, batch=None, order=None, shipment=None, comment=""
 ):

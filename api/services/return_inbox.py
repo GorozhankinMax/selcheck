@@ -23,8 +23,11 @@ def pending(db):
                 if not product:
                     continue
                 label = str(event.get("label") or "")
-                ready = label in ("READY_FOR_PICKUP","PICKED") or any(
-                    text in label.lower() for text in ("пункте выдачи","готов к получению","готов к выдаче","получен продавцом"))
+                ready = (label == "READY_FOR_PICKUP" if source == "yandex" else
+                         event.get("pickup_status") == "ArrivedAtReturnPlace" or
+                         label.lower() in ("в пункте выдачи","готов к получению","готов к выдаче"))
+                if not ready:
+                    continue
                 result.append({"client":start.client,"ref":record.ref,"source":source,
                     "shop":config.get("name") or ("Ozon" if source=="ozon" else str(config.get("campaign"))),
                     "number":event["number"],"product":product.name,"quantity":event["qty"],

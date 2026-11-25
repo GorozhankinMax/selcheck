@@ -68,3 +68,59 @@ def test_automatic_fbo_returns_not_offered_for_pickup(setup,monkeypatch):
         event=queue(db,'store',stamp(),'ozon')
         ledger.save(db,'store','event_return','r/bag',{**event,'destination':'fbo','final':True})
     assert not client.get('/api/returns',headers=admin).json()['items']
+
+@pytest.mark.parametrize('source',['ozon','yandex'])
+def test_new_saleable_return_increases_visible_stock_once(setup,monkeypatch,source):
+    if source=='yandex':
+        client,admin,sessions,now=prepare(setup,monkeypatch);name='yandex/10'
+    else:
+        client,admin,_,sessions=prepare_ozon(setup,monkeypatch);now=stamp();name='store'
+    with sessions.begin() as db:
+        from api.services import old_stock
+        old_stock.adjust(db,1,-1)
+        queue(db,name,stamp()+timedelta(seconds=1),source)
+    assert client.get('/api/state',headers=admin).json()['products'][0]['stock']['own_available_total']==99
+    body={'client':name,'ref':'r/bag','received':True,'destination':'fbs','date':stamp().isoformat()}
+    assert cmd(client,admin,'marketplace.return.receive',body,key='new-return-unique-key').status_code==200
+    assert cmd(client,admin,'marketplace.return.receive',body,key='new-return-unique-key').status_code==200
+    stock=client.get('/api/state',headers=admin).json()['products'][0]['stock']
+    assert stock['available']==stock['own_available_total']==100
+    assert stock['legacy_own']==0
+
+
+@pytest.mark.parametrize('source',['ozon','yandex'])
+def test_old_return_is_in_visible_total_without_new_batch_cost(setup,monkeypatch,source):
+    if source=='yandex':
+        client,admin,sessions,now=prepare(setup,monkeypatch);name='yandex/10'
+    else:
+        client,admin,_,sessions=prepare_ozon(setup,monkeypatch);now=stamp();name='store'
+    with sessions.begin() as db:queue(db,name,now,source)
+    before=client.get('/api/state',headers=admin).json()['products'][0]['stock']
+    body={'client':name,'ref':'r/bag','received':True,'destination':'fbs','date':stamp().isoformat()}
+    assert cmd(client,admin,'marketplace.return.receive',body).status_code==200
+    after=client.get('/api/state',headers=admin).json()['products'][0]['stock']
+    assert after['own_available_total']==before['own_available_total']+1
+    assert after['available_total']==before['available_total']+1
+    assert after['legacy_own']==1
+    assert after['available']==before['available']==100
+
+
+@pytest.mark.parametrize('label',['IN_TRANSIT','PICKED','CREATED','ReturnedToOzon','ожидает отправки','на складе ozon','неизвестный статус'])
+def test_only_pickup_points_are_in_home_queue(setup,monkeypatch,label):
+    client,admin,sessions,now=prepare(setup,monkeypatch)
+    with sessions.begin() as db:
+        event=queue(db,'yandex/10',now)
+        ledger.save(db,'yandex/10','event_return','r/bag',{**event,'label':label})
+    assert client.get('/api/returns',headers=admin).json()['items']==[]
+    body={'client':'yandex/10','ref':'r/bag','received':True,'destination':'fbs','date':stamp().isoformat()}
+    assert cmd(client,admin,'marketplace.return.receive',body).status_code==422
+
+@pytest.mark.parametrize('label,status,visible',[
+ ('ожидает отправки',None,False),('в пути',None,False),
+ ('на складе ozon','ReturnedToOzon',False),('в пункте выдачи','ArrivedAtReturnPlace',True)])
+def test_ozon_pickup_filter(setup,monkeypatch,label,status,visible):
+    client,admin,_,sessions=prepare_ozon(setup,monkeypatch)
+    with sessions.begin() as db:
+        event=queue(db,'store',stamp(),'ozon')
+        ledger.save(db,'store','event_return','r/bag',{**event,'label':label,'pickup_status':status})
+    assert bool(client.get('/api/returns',headers=admin).json()['items'])==visible

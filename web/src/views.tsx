@@ -135,7 +135,6 @@ export function Home({ data, go, open, periodControl, reload }: ViewProps) {
           </button>
         }
       />
-      <ReturnInbox initial={data.return_inbox} admin={data.user.role==="admin"} reload={reload}/>
       <Card className="today-card">
         <div className="section-label">
           <span className="live-dot" />
@@ -175,6 +174,7 @@ export function Home({ data, go, open, periodControl, reload }: ViewProps) {
           <ChevronRight />
         </button>
       )}
+      <ReturnInbox initial={data.return_inbox} admin={data.user.role==="admin"} reload={reload}/>
       {periodControl}
       <div className="section-title">
         <h2>За выбранный период</h2>
@@ -211,7 +211,7 @@ export function Home({ data, go, open, periodControl, reload }: ViewProps) {
           <Metric
             label="Доступно на складе"
             value={
-              data.products.reduce((s, p) => s + p.stock.available, 0) + " шт."
+              data.products.reduce((s, p) => s + (p.stock.available_total??p.stock.available), 0) + " шт."
             }
           />
         </Card>
@@ -486,9 +486,9 @@ export function Products({ data, go, open }: ViewProps) {
           <span className="product-copy">
             <b>{p.name}</b>
             <strong>
-              {p.stock.available+p.stock.MARKETPLACE_WAREHOUSE} <small>шт. на складах</small>
+              {(p.stock.available_total??(p.stock.available+p.stock.MARKETPLACE_WAREHOUSE))} <small>шт. на складах</small>
             </strong>
-            <small>У вас: {p.stock.available} · Маркетплейсы: {p.stock.MARKETPLACE_WAREHOUSE}</small>
+            <small>У вас: {p.stock.own_available_total??p.stock.available} · Маркетплейсы: {p.stock.marketplace_total??p.stock.MARKETPLACE_WAREHOUSE}</small>
             <small>
               {p.stock.CHINA_IN_TRANSIT > 0
                 ? `${p.stock.CHINA_IN_TRANSIT} в пути · `
@@ -596,7 +596,7 @@ export function ProductDetail({ data, id, go, open }: ViewProps) {
         <div className="stock-hero">
           <span>Доступно на вашем складе</span>
           <strong>
-            {p.stock.available}
+            {p.stock.own_available_total??p.stock.available}
             <small> шт.</small>
           </strong>
         </div>
@@ -606,13 +606,15 @@ export function ProductDetail({ data, id, go, open }: ViewProps) {
             .map(([key, label]) => (
               <div key={key}>
                 <span>{label}</span>
-                <b>{p.stock[key]}</b>
+                <b>{key==="OWN_WAREHOUSE"?(p.stock.own_total??p.stock[key]):key==="MARKETPLACE_WAREHOUSE"?(p.stock.marketplace_total??p.stock[key]):p.stock[key]}</b>
               </div>
             ))}
         </div>
-        <p className="muted">Доступно = собственный склад − резерв</p>
-        <div className="detail-line"><span>На складе маркетплейсов</span><b>{p.stock.MARKETPLACE_WAREHOUSE} шт.</b></div>
-        <div className="detail-line"><span>Всего доступно на складах</span><b>{p.stock.available+p.stock.MARKETPLACE_WAREHOUSE} шт.</b></div>
+        <p className="muted">Доступно на своем складе = новая партия − резерв + старый остаток</p>
+        <div className="detail-line"><span>На складе маркетплейсов</span><b>{p.stock.marketplace_total??p.stock.MARKETPLACE_WAREHOUSE} шт.</b></div>
+        <div className="detail-line"><span>Старые на своем складе</span><b>{p.stock.legacy_own??0} шт.</b></div>
+        <div className="detail-line"><span>Новая партия на своем складе, доступно</span><b>{p.stock.available} шт.</b></div>
+        <div className="detail-line"><span>Всего доступно на складах</span><b>{(p.stock.available_total??(p.stock.available+p.stock.MARKETPLACE_WAREHOUSE))} шт.</b></div>
       </Card>
       <div className="two">
         <button

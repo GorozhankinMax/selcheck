@@ -1,7 +1,8 @@
 import {useEffect,useState} from "react";
-import {PackageCheck,ChevronDown} from "lucide-react";
+import {PackageCheck,ChevronDown,ChevronRight} from "lucide-react";
 import {api,command,iso,today,Row} from "./api";
-import {Card} from "./ui";
+
+function counted(n:number,words:string[]) {const k=new Intl.PluralRules("ru").select(n);return `${n} ${words[k==="one"?0:k==="few"?1:2]}`;}
 
 function ReturnRow({row,admin,refresh}:{row:Row;admin:boolean;refresh:()=>Promise<void>}) {
   const [expanded,setExpanded]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -33,19 +34,21 @@ function ReturnRow({row,admin,refresh}:{row:Row;admin:boolean;refresh:()=>Promis
 
 export function ReturnInbox({initial=[],admin,reload}:{initial?:Row[];admin:boolean;reload?:()=>Promise<void>}) {
   const [items,setItems]=useState(initial),[error,setError]=useState("");
+  const [expanded,setExpanded]=useState(false);
   useEffect(()=>{let active=true;
     const refresh=()=>api("/returns").then(r=>{if(active){setItems(r.items);setError("");}}).catch(e=>{if(active)setError(e.message);});
     refresh();const timer=setInterval(refresh,30000);return()=>{active=false;clearInterval(timer);};
   },[]);
   async function refresh(){const r=await api("/returns");setItems(r.items);await reload?.();}
-  if(!items.length&&!error)return null;
-  const ready=items.filter(r=>r.ready),other=items.filter(r=>!r.ready);
-  return <Card className="return-inbox"><div className="return-inbox-heading"><PackageCheck size={23}/><div><h2>Возвраты</h2><p>{ready.length?`К получению и проверке · ${ready.length}`:`Требуют сверки · ${items.length}`}</p></div></div>
-    {error&&<p className="error" role="alert">Не удалось обновить возвраты: {error}</p>}
-    <p className="muted">Подтвердите приём после получения и осмотра товара.</p>
-    {ready.map(r=><ReturnRow key={r.client+"/"+r.ref} row={r} admin={admin} refresh={refresh}/>)}
-    {!!other.length&&<details open={!ready.length}><summary>В пути или требуют уточнения · {other.length}</summary>
-      {other.map(r=><ReturnRow key={r.client+"/"+r.ref} row={r} admin={admin} refresh={refresh}/>)}
-    </details>}
-  </Card>;
+  const ready=items.filter(r=>r.ready);
+  if(!ready.length)return null;
+  return <section className="return-pickups">
+    <button className="dispatch-banner" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+      <span className="icon-tile"><PackageCheck/></span><span><b>К получению</b><small>{counted(ready.length,["возврат","возврата","возвратов"])} · {counted(ready.reduce((n,r)=>n+r.quantity,0),["товар","товара","товаров"])}</small></span><ChevronRight/>
+    </button>
+    {expanded&&<div className="card return-inbox">
+      {error&&<p className="error" role="alert">Не удалось обновить возвраты: {error}</p>}
+      {ready.map(r=><ReturnRow key={r.client+"/"+r.ref} row={r} admin={admin} refresh={refresh}/>)}
+    </div>}
+  </section>;
 }
