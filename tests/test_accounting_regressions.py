@@ -201,6 +201,7 @@ def test_positive_accrual_before_buyout_is_not_profit(setup,monkeypatch,source):
         result=economics.calculate(db)[0][0]
         assert result['bought_units']==0 and result['revenue']==0
         assert result['profit']==0 and result['pending_accrual']==279000
+        assert result['financial_state']=='awaiting_buyout'
         assert result['order_number']=='number'
         summary=economics.totals([result])
         assert summary['other_profit']==0 and summary['pending_accrual']==279000
@@ -209,9 +210,32 @@ def test_positive_accrual_before_buyout_is_not_profit(setup,monkeypatch,source):
         db.flush()
         result=economics.calculate(db)[0][0]
         assert result['pending_accrual']==0 and result['bought_units']==1
+        assert result['financial_state']=='ready'
         assert result['profit']==279000-result['cost']-result['tax']
         # Refusal costs still reduce the product result.
         order.internal_status='CANCELLED';ledger.save(db,name,'control','net',{str(order.id):-21892})
         db.flush()
         result=economics.calculate(db)[0][0]
         assert result['profit']==-21892 and result['pending_accrual']==0
+
+def test_yandex_scheduled_payment_and_reference_points_are_not_profit(setup,monkeypatch):
+    from test_yandex_accounting import transaction
+    from api.services import yandex_sync
+    _,_,sessions,now=prepare(setup,monkeypatch)
+    with sessions.begin() as db:
+        config=ledger.record(db,'yandex/10','control','start').data
+        user=rows(db,User)[0]
+        ledger.apply_post(db,user,'yandex/10',config,post('old',now))
+        p={**post('processing',now+timedelta(seconds=1)),'status':'awaiting_packaging'}
+        ledger.apply_post(db,user,'yandex/10',config,p)
+        for ref,amount,label,status in [('buyer','1372','Платёж покупателя','Будет переведён по графику выплат'),
+              ('points','1418','Баллы за скидку Маркета','Справочно: будет пополнен баланс')]:
+            raw={**transaction(ref,'processing',amount),'transactionSource':label,'paymentStatus':status}
+            ledger.save(db,'yandex/10','transaction',ref,raw)
+        db.flush();excluded,pending=yandex_sync.reconcile(db,'yandex/10',config);db.flush()
+        assert not excluded and not pending
+        entry,=economics.calculate(db)[0]
+        assert entry['financial_state']=='awaiting_buyout'
+        assert entry['pending_accrual']==279000 and entry['profit']==entry['revenue']==0
+        from api.db.models import Cash
+        assert not [c for c in rows(db,Cash) if c.order_id==entry['order_id']]

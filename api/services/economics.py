@@ -109,6 +109,8 @@ def calculate(db):
                         if o.sync_source in ("ozon","yandex") and o.external_order_id and o.external_order_id.count("/")>=3
                         else o.external_order_id),
                     "pending_accrual": pending_parts[ix],
+                    "financial_state": ("awaiting_buyout" if o.sync_source in ("ozon","yandex") and o.internal_status in ("RESERVED","DELIVERY")
+                        else "return_finance_pending" if pending_parts[ix] else "awaiting_report" if accrual_pending else "ready"),
                     "accrual_pending": accrual_pending,
                     "date": o.ordered_at,
                     "bought_at": o.bought_at,
@@ -229,7 +231,7 @@ def totals(entries):
     out["exception_fees"] = sum(x["fees"] for x in exceptions)
     out["pending_accrual"] = sum(x.get("pending_accrual",0) for x in entries)
     out["preliminary"] = out["preliminary"] or bool(out["pending_accrual"])
-    out["orders"] = [{k:x.get(k) for k in ("order_id","external","order_number","marketplace","pending_accrual","status","ordered_units","bought_units",
+    out["orders"] = [{k:x.get(k) for k in ("order_id","external","order_number","marketplace","pending_accrual","financial_state","status","ordered_units","bought_units",
         "revenue","cost","fees","tax","expenses","profit","accrual_pending")} for x in entries]
     return out
 
