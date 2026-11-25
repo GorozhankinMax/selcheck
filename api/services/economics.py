@@ -91,7 +91,7 @@ def calculate(db):
         )
         taxes = (
             split(rounded(Decimal(tax_base) * rate), weights)
-            if bought
+            if bought and accounts[o.account_id].marketplace in ("ozon", "yandex")
             else [0] * len(oi)
         )
         for ix, i in enumerate(oi):
@@ -193,7 +193,9 @@ def calculate(db):
             if e.category == "Продвижение Авито":
                 x["promotion"] += portion
     for x in entries:
-        x["profit"] = x["revenue"] - x["cost"] - x["fees"] - x["tax"] - x["expenses"]
+        # Business profit is shown before tax. Tax is a separate reference amount;
+        # Avito is excluded from its calculation entirely.
+        x["profit"] = x["revenue"] - x["cost"] - x["fees"] - x["expenses"]
     losses = [
         {"product_id": m.product_id, "batch_id": m.batch_id,
          "date": m.created_at, "amount": costs[("loss", m.id)]}
@@ -266,6 +268,10 @@ def report(db, start, end, calculated=None):
     entries, unapplied, losses, batches = calculated or calculate(db)
     selected = [x for x in entries if in_period(x["date"], start, end)]
     total = totals(selected)
+    total["tax_by_marketplace"] = {
+        mp: sum(x["tax"] for x in selected if x["marketplace"] == mp)
+        for mp in ("ozon", "yandex")
+    }
     total["general_expenses"] = sum(
         e.amount_minor for e in unapplied if in_period(e.date, start, end)
     )
@@ -433,12 +439,12 @@ def shipment_economics(db, sid, calculated=None):
                 out["revenue"] += r
                 # True batch COGS, with non-COGS amounts split by quantity.
                 noncost = (
-                    split(x["revenue"] - x["fees"] - x["tax"] - x["expenses"], weights)
-                    if x["revenue"] >= x["fees"] + x["tax"] + x["expenses"]
+                    split(x["revenue"] - x["fees"] - x["expenses"], weights)
+                    if x["revenue"] >= x["fees"] + x["expenses"]
                     else [
                         -v
                         for v in split(
-                            x["fees"] + x["tax"] + x["expenses"] - x["revenue"], weights
+                            x["fees"] + x["expenses"] - x["revenue"], weights
                         )
                     ]
                 )

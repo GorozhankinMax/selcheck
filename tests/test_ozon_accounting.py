@@ -54,7 +54,8 @@ def test_cutover_late_fee_mixed_sale_and_old_fbo_return(setup, monkeypatch):
         entry, = economics.calculate(db)[0]
         assert entry["revenue"] - entry["fees"] == 0
         assert entry["cost"] == 10000
-        assert entry["profit"] == -10000 - 18000
+        assert entry["profit"] == -10000
+        assert entry["tax"] == 18000
         for quantity in (1, None):
             net, outside, pending = ledger.distribute(db, "store", [{**charges[1],"quantity":quantity}])
             assert not net and not outside and len(pending) == 1

@@ -275,6 +275,34 @@ def test_expense_storno_and_tax_no_double(db):
     assert r["total"]["general_expenses"] == 0 and r["cash_totals"]["flow"] == -10000
 
 
+def test_profit_before_tax_and_tax_only_for_ozon_yandex(db):
+    purchase(db)
+    ids = {}
+    for mp in ("avito", "ozon", "yandex"):
+        ids[mp] = order(db, price="2790", mp=mp)
+        bought(db, ids[mp], actual="2058")
+    # Even an explicitly entered Avito tax base is ignored by the new policy.
+    get(db, Order, ids["avito"]).tax_base_minor = 900000
+    db.flush()
+    before = economics.report(db, stamp() - timedelta(days=1), stamp() + timedelta(days=1))
+    total = before["total"]
+    assert total["tax_by_marketplace"] == {"ozon": 16740, "yandex": 16740}
+    assert total["tax"] == 33480
+    assert before["groups"]["marketplace"]["avito"]["tax"] == 0
+    assert total["profit"] == total["net_profit"] == 3 * (205800 - 10000)
+    assert economics.shipment_economics(db, 1)["profit"] == total["profit"]
+    # Tax settings change only the reference tax, never the business profit.
+    catalog.settings(db, actor(db), {"tax_bps": 1000, "tax_basis": "actual"})
+    db.flush()
+    after = economics.report(db, stamp() - timedelta(days=1), stamp() + timedelta(days=1))
+    assert after["total"]["tax_by_marketplace"] == {"ozon": 20580, "yandex": 20580}
+    assert after["total"]["net_profit"] == total["net_profit"]
+    orders.return_order(db, actor(db), {"id": ids["yandex"], "destination": "OWN_WAREHOUSE"})
+    db.flush()
+    returned = economics.report(db, stamp() - timedelta(days=1), stamp() + timedelta(days=1))
+    assert returned["total"]["tax_by_marketplace"] == {"ozon": 20580, "yandex": 0}
+
+
 def test_telegram_auth_signature_and_expiry():
     token = "test-bot-token"
     data = {"auth_date": str(int(time.time())), "user": json.dumps({"id": 42})}

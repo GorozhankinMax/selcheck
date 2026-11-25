@@ -600,8 +600,8 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
           )}
           {field("date", "Дата выкупа", "datetime-local")}
           <details>
-            <summary>Расчетный налог и финальные данные</summary>
-            {field(
+            <summary>Финальные данные</summary>
+            {data.accounts.find((a) => a.id === item.account_id)?.marketplace !== "avito" && field(
               "tax_base",
               "Подтвержденная налоговая база, ₽",
               "number",
@@ -808,12 +808,12 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
         <>
           {field(
             "tax_bps",
-            "Расчетная ставка, в сотых долях процента",
+            "Налог Ozon и Яндекса, в сотых долях процента",
             "number",
             true,
-            "600 = 6%. Фактические налоговые платежи хранятся отдельно.",
+            "600 = 6%. Показан отдельно от прибыли. Авито исключено из расчета.",
           )}
-          {select("tax_basis", "База для предварительной аналитики", [
+          {select("tax_basis", "База налога Ozon и Яндекса", [
             { id: "order", name: "Первоначальная цена заказа" },
             { id: "actual", name: "Фактический доход" },
           ])}

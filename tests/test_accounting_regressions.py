@@ -205,13 +205,14 @@ def test_positive_accrual_before_buyout_is_not_profit(setup,monkeypatch,source):
         assert result['order_number']=='number'
         summary=economics.totals([result])
         assert summary['other_profit']==0 and summary['pending_accrual']==279000
-        # Completed buyout uses the same accrual once, with actual cost and tax.
+        # Completed buyout uses the same accrual once; tax is shown separately.
         ledger.apply_post(db,user,name,config,{**p,'status':'delivered'})
         db.flush()
         result=economics.calculate(db)[0][0]
         assert result['pending_accrual']==0 and result['bought_units']==1
         assert result['financial_state']=='ready'
-        assert result['profit']==279000-result['cost']-result['tax']
+        assert result['profit']==279000-result['cost']
+        assert result['tax']==6000
         # Refusal costs still reduce the product result.
         order.internal_status='CANCELLED';ledger.save(db,name,'control','net',{str(order.id):-21892})
         db.flush()

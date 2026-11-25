@@ -67,3 +67,15 @@ test('new shipment uses CNY and requires separate actual RUB payment', () => {
   assert.match(html, /Комиссия карго, %/);
   assert.match(html, /Комиссия за перевод, %/);
 });
+
+test('Avito buy form does not offer tax input', () => {
+  const { Forms } = load('src/forms.tsx', {}, id => id === './api' ? {
+    today: () => '2026-11-25T12:00', rub: String,
+  } : id === './ozon-links' ? { OzonLinks: () => null } : id === './yandex-links' ? { YandexLinks: () => null } : id === './shipment-documents' ? { FilePicker: () => null } : require(id));
+  const html = renderToStaticMarkup(React.createElement(Forms, {
+    kind: 'buy', item: { account_id: 3, tax_base_minor: 279000 }, busy: false, save: async () => {},
+    data: { accounts: [{id: 3, marketplace: 'avito'}], products: [], orders: [] },
+  }));
+  assert.doesNotMatch(html, /Подтвержденная налоговая база|Расчетный налог/);
+  assert.match(html, /Все начисления получены/);
+});

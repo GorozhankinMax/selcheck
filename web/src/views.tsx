@@ -195,7 +195,7 @@ export function Home({ data, go, open, periodControl, reload }: ViewProps) {
           <Metric
             label="Чистая прибыль"
             value={<Money value={r.total.net_profit} />}
-            sub={r.total.preliminary ? "Предварительная" : "По текущим данным"}
+            sub={r.total.preliminary ? "Без вычета налога · предварительная" : "Без вычета налога"}
           />
           <Metric
             label="Маржа бизнеса"
@@ -536,7 +536,7 @@ function Economy({ x }: { x: Row }) {
         <Metric
           label="Итог товара за период"
           value={<Money value={x.profit} />}
-          sub={`Маржа ${Number(x.margin).toFixed(1)}%`}
+          sub={`Без вычета налога · маржа ${Number(x.margin).toFixed(1)}%`}
         />
       </div>
       <div className="detail-line">
@@ -554,7 +554,7 @@ function Economy({ x }: { x: Row }) {
           {o.financial_state==="awaiting_buyout"?<p className="muted">Ожидается выкуп. Прибыль по продаже еще не рассчитана.</p>:
            o.financial_state==="return_finance_pending"?<p className="muted">Проверяем итоговые операции по возврату. Финансовый результат предварительный.</p>:
            o.accrual_pending?<p className="muted">Ожидается финансовый отчет. Результат предварительный.</p>:null}
-          {[["Выручка","revenue"],["Себестоимость","cost"],["Расходы площадки","fees"],["Расчетный налог","tax"],["Относимые расходы","expenses"],["Результат заказа","profit"]].map(([label,key])=><div className="detail-line" key={key}><span>{label}</span>{o.financial_state==="awaiting_buyout"&&["revenue","cost","tax","profit"].includes(key)&&!o[key]?<span>—</span>:<Money value={o[key]??0}/>}</div>)}
+          {[["Выручка","revenue"],["Себестоимость","cost"],["Расходы площадки","fees"],["Относимые расходы","expenses"],["Результат до налога","profit"]].map(([label,key])=><div className="detail-line" key={key}><span>{label}</span>{o.financial_state==="awaiting_buyout"&&["revenue","cost","profit"].includes(key)&&!o[key]?<span>—</span>:<Money value={o[key]??0}/>}</div>)}
         </article>)}
       </details>
       <details>
@@ -563,7 +563,6 @@ function Economy({ x }: { x: Row }) {
           ["Выручка", "revenue"],
           ["FIFO-себестоимость", "cost"],
           ["Расходы площадки", "fees"],
-          ["Расчетный налог", "tax"],
           ["Относимые расходы", "expenses"],
         ].map(([label, key]) => (
           <div className="detail-line" key={key}>
@@ -1059,8 +1058,8 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
               value={<Money value={t.net_profit} />}
               sub={
                 t.preliminary
-                  ? "Часть данных предварительная"
-                  : "По текущим данным"
+                  ? "Без вычета налога · часть данных предварительная"
+                  : "Без вычета налога"
               }
             />
           </Card>
@@ -1069,7 +1068,6 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
               ["Оборот выкупов", "revenue"],
               ["Себестоимость FIFO", "cost"],
               ["Расходы площадок", "fees"],
-              ["Расчетный налог", "tax"],
               ["Относимые расходы", "expenses"],
               ["Общие / нераспределенные расходы", "general_expenses"],
               ["Брак, потери и недостачи", "losses"],
@@ -1079,6 +1077,15 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
                 <b>{rub(t[key])}</b>
               </div>
             ))}
+          </Card>
+          <Card>
+            <details>
+              <summary>Налог Ozon и Яндекса · {rub(t.tax)}</summary>
+              <p className="muted">Расчетный налог показан отдельно и не вычитается из прибыли. Авито в расчет не входит.</p>
+              <div className="detail-line"><span>Ozon</span><b>{rub(t.tax_by_marketplace?.ozon ?? 0)}</b></div>
+              <div className="detail-line"><span>Яндекс Маркет</span><b>{rub(t.tax_by_marketplace?.yandex ?? 0)}</b></div>
+              <div className="detail-line"><span>Всего</span><b>{rub(t.tax)}</b></div>
+            </details>
           </Card>
           {[
             ["По товарам", "product_id"],
