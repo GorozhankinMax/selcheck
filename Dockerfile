@@ -14,6 +14,7 @@ COPY api/ api/
 COPY migrations/ migrations/
 COPY alembic.ini ./
 COPY tests/ tests/
+COPY scripts/ scripts/
 COPY --from=web /build/dist web/dist
 RUN useradd --create-home --uid 10001 appuser
 USER appuser

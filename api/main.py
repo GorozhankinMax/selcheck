@@ -15,6 +15,7 @@ from api.adapters import mock
 from api import auth
 from api.services import old_stock
 from api.services import return_inbox
+from api.services import inspection
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
@@ -38,6 +39,26 @@ async def lifespan(app):
 app = FastAPI(title="SelCheck", version="0.1.0", lifespan=lifespan)
 from api.yandex_routes import router as yandex_router
 app.include_router(yandex_router)
+
+
+@app.get("/api/inspection/snapshot")
+def inspection_snapshot(request: Request, start: str, end: str):
+    inspection.authorize(request.headers.get("X-SelCheck-Inspection-Key"))
+    try:
+        if not start or not end:
+            raise ValueError()
+        a, b = stamp(start), stamp(end)
+        if a >= b or b - a > timedelta(days=366):
+            raise ValueError()
+    except (ValueError, TypeError, OverflowError):
+        raise HTTPException(422, "Укажите период до 366 дней в ISO 8601")
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.responses import JSONResponse
+    with Session() as db:
+        result = inspection.snapshot(db, a, b)
+        return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
 COMMANDS = {
     "marketplace.return.receive": return_inbox.receive,
     "legacy.stock.set": old_stock.set_quantity,
