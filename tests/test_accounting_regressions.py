@@ -1,5 +1,6 @@
 """Isolated audit probes: expected correct behavior, no production writes."""
 from datetime import timedelta
+import pytest
 from fastapi import HTTPException
 from test_api import setup
 from test_yandex_accounting import prepare, post
@@ -179,3 +180,38 @@ def test_profit_breakdown_explains_sold_order_and_two_refusals():
     assert summary['exception_fees']==45734
     assert summary['exception_units']==2 and len(summary['orders'])==3
     assert summary['profit']==summary['bought_profit']+summary['exception_profit']+summary['other_profit']
+
+@pytest.mark.parametrize('source',['ozon','yandex'])
+def test_positive_accrual_before_buyout_is_not_profit(setup,monkeypatch,source):
+    from api.db.models import Order
+    from api.services.common import rows
+    if source=='ozon':
+        _,_,_,sessions=prepare_ozon(setup,monkeypatch);name='store';now=stamp()
+    else:
+        _,_,sessions,now=prepare(setup,monkeypatch);name='yandex/10'
+    with sessions.begin() as db:
+        config=ledger.record(db,name,'control','start').data
+        user=rows(db,User)[0]
+        ledger.apply_post(db,user,name,config,post('legacy',now))
+        p={**post('number',now+timedelta(seconds=1)),'status':'delivering'}
+        ledger.apply_post(db,user,name,config,p)
+        order,=rows(db,Order)
+        ledger.save(db,name,'control','net',{str(order.id):279000})
+        db.flush()
+        result=economics.calculate(db)[0][0]
+        assert result['bought_units']==0 and result['revenue']==0
+        assert result['profit']==0 and result['pending_accrual']==279000
+        assert result['order_number']=='number'
+        summary=economics.totals([result])
+        assert summary['other_profit']==0 and summary['pending_accrual']==279000
+        # Completed buyout uses the same accrual once, with actual cost and tax.
+        ledger.apply_post(db,user,name,config,{**p,'status':'delivered'})
+        db.flush()
+        result=economics.calculate(db)[0][0]
+        assert result['pending_accrual']==0 and result['bought_units']==1
+        assert result['profit']==279000-result['cost']-result['tax']
+        # Refusal costs still reduce the product result.
+        order.internal_status='CANCELLED';ledger.save(db,name,'control','net',{str(order.id):-21892})
+        db.flush()
+        result=economics.calculate(db)[0][0]
+        assert result['profit']==-21892 and result['pending_accrual']==0

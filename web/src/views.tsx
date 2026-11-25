@@ -547,11 +547,13 @@ function Economy({ x }: { x: Row }) {
       <div className="detail-line"><span>Прибыль выкупленных заказов · {x.bought_units} шт.</span><Money value={x.bought_profit??0}/></div>
       <div className="detail-line"><span>Результат отказов и возвратов · {x.exception_units??0} шт.</span><Money value={x.exception_profit??0}/></div>
       {!!x.other_profit&&<div className="detail-line"><span>Начисления остальных заказов</span><Money value={x.other_profit}/></div>}
+      {!!x.pending_accrual&&<p className="muted">Начислено по незавершенным заказам: {rub(x.pending_accrual)}. В прибыль не включено — ожидается подтверждение выкупа или завершение возврата.</p>}
       <details><summary>По заказам · {x.orders?.length??0}</summary>
         {(x.orders??[]).map((o:Row,i:number)=><article className="line-block" key={o.order_id+"/"+i}>
-          <b>{o.external?.split("/").slice(-3,-2).join("")||"Заказ № "+o.order_id}</b>
+          <b>{({ozon:"Ozon",yandex:"Яндекс",avito:"Авито"} as Row)[o.marketplace]||""} · {o.order_number||"Заказ № "+o.order_id}</b>
           <p>{statuses[o.status]||o.status} · {o.ordered_units} шт.</p>
           {o.accrual_pending&&<p className="muted">Начисления не подтверждены полностью; расчет предварительный.</p>}
+          {!!o.pending_accrual&&<p className="muted">Начислено {rub(o.pending_accrual)}. Пока не включено в прибыль: ожидается завершение заказа.</p>}
           {[["Выручка","revenue"],["Себестоимость","cost"],["Расходы площадки","fees"],["Расчетный налог","tax"],["Относимые расходы","expenses"],["Результат заказа","profit"]].map(([label,key])=><div className="detail-line" key={key}><span>{label}</span><Money value={o[key]??0}/></div>)}
         </article>)}
       </details>

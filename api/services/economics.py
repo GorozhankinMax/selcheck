@@ -41,7 +41,10 @@ def calculate(db):
         if o.sync_source in ("ozon", "yandex"):
             gross = (o.actual_minor or 0) if o.internal_status == "BOUGHT" else 0
             # No confirmed accrual means no contribution from proceeds yet.
-            fees[o.id] = gross - ozon_net[o.id] if o.id in ozon_net else 0
+            net = ozon_net.get(o.id,0)
+            # A positive accrual before buyout (or before a return's refund)
+            # is not profit without the completed sale and its cost/tax.
+            fees[o.id] = gross - (min(net,0) if o.internal_status != "BOUGHT" else net) if o.id in ozon_net else 0
     # Allocate each batch budget across successful sales, losses and remaining units.
     # Stable IDs break equal-remainder ties; returned sales release their cost share.
     bought_ids = {o.id for o in orders if o.internal_status == "BOUGHT"}
@@ -75,6 +78,8 @@ def calculate(db):
         accrual_pending = o.sync_source in ("ozon", "yandex") and o.id not in ozon_net
         revenue = split(o.actual_minor or 0, weights) if bought and not accrual_pending else [0] * len(oi)
         charges = split(abs(fees[o.id]), weights) if fees[o.id] else [0] * len(oi)
+        pending = max(ozon_net.get(o.id,0),0) if o.sync_source in ("ozon","yandex") and not bought else 0
+        pending_parts = split(pending,weights) if pending else [0]*len(oi)
         tax_base = (
             o.tax_base_minor
             if o.tax_base_minor is not None
@@ -100,6 +105,10 @@ def calculate(db):
                     "marketplace": accounts[o.account_id].marketplace,
                     "status": o.internal_status,
                     "external": o.external_order_id,
+                    "order_number": (o.external_order_id.rsplit("/",3)[-3]
+                        if o.sync_source in ("ozon","yandex") and o.external_order_id and o.external_order_id.count("/")>=3
+                        else o.external_order_id),
+                    "pending_accrual": pending_parts[ix],
                     "accrual_pending": accrual_pending,
                     "date": o.ordered_at,
                     "bought_at": o.bought_at,
@@ -218,7 +227,9 @@ def totals(entries):
     out["exception_units"] = sum(x["ordered_units"] for x in exceptions)
     out["bought_fees"] = sum(x["fees"] for x in bought)
     out["exception_fees"] = sum(x["fees"] for x in exceptions)
-    out["orders"] = [{k:x.get(k) for k in ("order_id","external","status","ordered_units","bought_units",
+    out["pending_accrual"] = sum(x.get("pending_accrual",0) for x in entries)
+    out["preliminary"] = out["preliminary"] or bool(out["pending_accrual"])
+    out["orders"] = [{k:x.get(k) for k in ("order_id","external","order_number","marketplace","pending_accrual","status","ordered_units","bought_units",
         "revenue","cost","fees","tax","expenses","profit","accrual_pending")} for x in entries]
     return out
 
