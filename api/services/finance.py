@@ -71,6 +71,8 @@ def payout(db, user, p):
     if not ids:
         fail("Выберите выкупы")
     orders = [get(db, Order, id) for id in ids]
+    if any(get(db, Account, o.account_id).marketplace != "avito" for o in orders):
+        fail("Эта форма отмечает только поступления по заказам Авито")
     if len(set(o.account_id for o in orders)) != 1:
         fail("Одна выплата должна относиться к одному аккаунту")
     if any(

@@ -152,6 +152,18 @@ def test_users_cannot_change_settings(setup):
     assert r.status_code == 403
 
 
+def test_state_uses_yandex_shop_names_without_changing_accounts(setup):
+    from api.db.models import YandexRecord, Account
+    client, admin, _, sessions = setup
+    with sessions.begin() as db:
+        db.add(YandexRecord(client="yandex/10",kind="control",ref="start",data={"account_id":2,"name":"Berzarina","business":1,"opening":{},"offers":{}}))
+    result = client.get("/api/state", headers=admin)
+    assert result.status_code == 200, result.text
+    assert next(a for a in result.json()["accounts"] if a["id"]==2)["name"] == "Яндекс · Berzarina"
+    with sessions() as db:
+        assert db.get(Account, 2).name == "Яндекс"
+
+
 def test_ui_lifecycle_http(setup):
     client, h, _, _ = setup
     id = create(client, h)

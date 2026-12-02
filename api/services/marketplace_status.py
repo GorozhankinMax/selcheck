@@ -3,6 +3,12 @@ from api.db.models import OzonRecord, YandexRecord, Product
 from .common import rows
 
 
+def account_names(db):
+    return {r.data["account_id"]: "Яндекс · " + r.data["name"]
+            for r in rows(db, YandexRecord, kind="control", ref="start")
+            if r.data.get("account_id") and r.data.get("name")}
+
+
 def recent_orders(db, client, limit=20):
     cls = YandexRecord if client.startswith("yandex/") else OzonRecord
     applied = {r.ref:r.data for r in rows(db, cls, client=client, kind="posting")}

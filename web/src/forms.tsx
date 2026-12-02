@@ -88,6 +88,8 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
       date: new Date(new Date(item.ordered_at).getTime() - new Date(item.ordered_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16),
     } : {}),
     ...(kind === "settings" ? data.settings : {}),
+    ...(kind === "payout" && !data.accounts.some(a => a.id === item.account_id && a.marketplace === "avito")
+      ? {account_id: data.accounts.find(a => a.marketplace === "avito")?.id} : {}),
   }));
   const [lines, setLines] = useState<Row[]>(() =>
     kind === "shipment_edit" ? item.items.map((i: Row) => ({...i, unit_cost: String(item.purchase_terms ? i.unit_cny_minor / 100 : i.purchase_minor / i.quantity / 100)})) : kind === "inventory"
@@ -143,7 +145,10 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
   const [shipmentFiles, setShipmentFiles] = useState<Attachment[]>([]);
 
   const [selected, setSelected] = useState<number[]>([]);
-  const set = (k: string, x: any) => setV({ ...v, [k]: x });
+  const set = (k: string, x: any) => {
+    if (kind === "payout" && k === "account_id") setSelected([]);
+    setV({ ...v, [k]: x });
+  };
   const field = (
     key: string,
     label: string,
@@ -767,9 +772,10 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
       )}
       {kind === "payout" && (
         <>
-          {select("account_id", "Аккаунт", data.accounts)}
+          <p className="notice">Отметьте деньги, которые уже поступили на карту за выкупленные заказы Авито. Прибыль от этих продаж уже учтена.</p>
+          {select("account_id", "Аккаунт Авито", data.accounts.filter(a => a.marketplace === "avito"))}
           {accountOrders.length === 0 ? (
-            <p className="muted">Нет ожидающих выкупов по этому аккаунту.</p>
+            <p className="muted">Нет выкупленных заказов без отмеченной выплаты.</p>
           ) : (
             accountOrders.map((o) => (
               <label className="check line-block" key={o.id}>
@@ -793,6 +799,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
               </label>
             ))
           )}
+          <p className="muted">Заказы в пути смотрите в разделе «Продажи → В доставке». Эта форма не показывает выплаты Ozon и Яндекса.</p>
           <h3>
             Получено:{" "}
             {rub(

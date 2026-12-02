@@ -275,6 +275,16 @@ def test_expense_storno_and_tax_no_double(db):
     assert r["total"]["general_expenses"] == 0 and r["cash_totals"]["flow"] == -10000
 
 
+def test_manual_payout_rejects_marketplaces_without_writes(db):
+    purchase(db)
+    for mp in ("ozon", "yandex"):
+        oid = order(db, mp=mp)
+        bought(db, oid)
+        with pytest.raises(ValueError, match="Авито"):
+            finance.payout(db, actor(db), {"ids":[oid],"amount":"997"})
+    assert not rows(db, Payout) and not rows(db, PayoutOrder)
+
+
 def test_profit_before_tax_and_tax_only_for_ozon_yandex(db):
     purchase(db)
     ids = {}

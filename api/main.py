@@ -438,6 +438,8 @@ def state(
                     "edit_token": shipments.edit_token(db, s),
                 }
             )
+        from api.services.marketplace_status import account_names
+        account_labels = account_names(db)
         return {
             "user": serialize(user),
             "return_inbox": return_inbox.pending(db),
@@ -445,7 +447,10 @@ def state(
             "orders": oo,
             "shipments": ss,
             "suppliers": [serialize(x) for x in rows(db, Supplier)],
-            "accounts": [serialize(x) for x in rows(db, Account)],
+            "accounts": [
+                {**serialize(x), "name": account_labels.get(x.id, x.name)}
+                for x in rows(db, Account)
+            ],
             "expenses": [
                 {
                     **serialize(x),
