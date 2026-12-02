@@ -66,6 +66,53 @@ def void_expense(db, user, p):
     return {"id": e.id}
 
 
+AUTO_RECEIPT = "Выкуп Авито · заказ #"
+
+
+def automatic_receipt(db, order):
+    links = rows(db, PayoutOrder, order_id=order.id)
+    return bool(links and any(c.label.startswith(AUTO_RECEIPT)
+        for c in rows(db, Cash, payout_id=links[0].payout_id)))
+
+
+def receive_avito_buyout(db, user, order):
+    """Buyout is receipt under the owner's policy; preserve manual payments."""
+    if get(db, Account, order.account_id).marketplace != "avito":
+        return
+    links = rows(db, PayoutOrder, order_id=order.id)
+    amount, date = order.actual_minor, order.bought_at
+    if links:
+        if not automatic_receipt(db, order):
+            return
+        receipt = get(db, Payout, links[0].payout_id)
+        previous = sum(c.amount_minor for c in rows(db, Cash, payout_id=receipt.id))
+        if previous == amount and stamp(receipt.date) == stamp(date):
+            return
+        # Cash is append-only. Correct the previous receipt without rewriting it.
+        db.add(Cash(amount_minor=-previous, date=receipt.date,
+                    label=AUTO_RECEIPT + str(order.id) + " · сторно", payout_id=receipt.id))
+        receipt.amount_minor, receipt.date = amount, date
+    else:
+        receipt = Payout(account_id=order.account_id, amount_minor=amount, date=date)
+        db.add(receipt)
+        db.flush()
+        db.add(PayoutOrder(payout_id=receipt.id, order_id=order.id))
+    db.add(Cash(amount_minor=amount, date=date, label=AUTO_RECEIPT + str(order.id), payout_id=receipt.id))
+    audit(db, user, "payouts", receipt.id, "Поступление при выкупе Авито",
+          after={"order_id":order.id,"amount_minor":amount,"date":stamp(date).isoformat()})
+
+
+def backfill_avito_receipts(db):
+    for order in rows(db, Order, internal_status="BOUGHT"):
+        if get(db, Account, order.account_id).marketplace != "avito" or rows(db, PayoutOrder, order_id=order.id):
+            continue
+        history = rows(db, OrderHistory, order_id=order.id, status="BOUGHT")
+        user = get(db, User, max(history, key=lambda x:x.id).actor_id) if history else next(iter(rows(db, User, role="admin")), None)
+        if user is None:
+            fail("Не найден автор выкупа для переноса поступлений Авито")
+        receive_avito_buyout(db, user, order)
+
+
 def payout(db, user, p):
     ids = sorted(set(p["ids"]))
     if not ids:

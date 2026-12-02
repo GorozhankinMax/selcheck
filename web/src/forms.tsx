@@ -26,7 +26,6 @@ export const titles: Row = {
   expense: "Добавить расход",
   writeoff: "Списание товара",
   inventory: "Инвентаризация",
-  payout: "Получить выплату",
   settings: "Настройки учета",
   user: "Пользователь",
   fee: "Расход площадки",
@@ -70,6 +69,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
     ...(kind === "buy"
       ? {
           actual: String((item.actual_minor ?? item.original_minor ?? 0) / 100),
+          date: item.bought_at ? new Date(new Date(item.bought_at).getTime() - new Date(item.bought_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : today(),
           tax_base: item.tax_base_minor == null ? "" : String(item.tax_base_minor / 100),
         }
       : {}),
@@ -88,8 +88,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
       date: new Date(new Date(item.ordered_at).getTime() - new Date(item.ordered_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16),
     } : {}),
     ...(kind === "settings" ? data.settings : {}),
-    ...(kind === "payout" && !data.accounts.some(a => a.id === item.account_id && a.marketplace === "avito")
-      ? {account_id: data.accounts.find(a => a.marketplace === "avito")?.id} : {}),
+
   }));
   const [lines, setLines] = useState<Row[]>(() =>
     kind === "shipment_edit" ? item.items.map((i: Row) => ({...i, unit_cost: String(item.purchase_terms ? i.unit_cny_minor / 100 : i.purchase_minor / i.quantity / 100)})) : kind === "inventory"
@@ -144,9 +143,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
   const [file, setFile] = useState<File>();
   const [shipmentFiles, setShipmentFiles] = useState<Attachment[]>([]);
 
-  const [selected, setSelected] = useState<number[]>([]);
   const set = (k: string, x: any) => {
-    if (kind === "payout" && k === "account_id") setSelected([]);
     setV({ ...v, [k]: x });
   };
   const field = (
@@ -407,18 +404,6 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
             : {}),
         };
         break;
-      case "payout":
-        action = "payout.create";
-        payload = {
-          ids: selected,
-          amount: String(
-            data.orders
-              .filter((o) => selected.includes(o.id))
-              .reduce((s, o) => s + o.actual_minor, 0) / 100,
-          ),
-          date: iso(v.date),
-        };
-        break;
       case "settings":
         action = "settings.save";
         payload = {
@@ -446,12 +431,6 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
     }
     await save(action, payload, kind === "shipment" ? shipmentFiles : file);
   }
-  const accountOrders = data.orders.filter(
-    (o) =>
-      o.internal_status === "BOUGHT" &&
-      !o.paid && !["ozon","yandex"].includes(o.sync_source) &&
-      o.account_id === Number(v.account_id),
-  );
   return (
     <form className="form" onSubmit={submit}>
       {(kind === "sale" || kind === "mock") && (
@@ -604,7 +583,8 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
             "Авито: после удержаний. Ozon / Яндекс: до комиссий, которые вносятся отдельно.",
           )}
           {field("date", "Дата выкупа", "datetime-local")}
-          <details>
+          {data.accounts.find((a) => a.id === item.account_id)?.marketplace === "avito" ?
+            <p className="muted">При подтверждении выкупа деньги автоматически учитываются как полученные на эту дату.</p> : <details>
             <summary>Финальные данные</summary>
             {data.accounts.find((a) => a.id === item.account_id)?.marketplace !== "avito" && field(
               "tax_base",
@@ -624,7 +604,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
               />
               Все начисления получены
             </label>
-          </details>
+          </details>}
         </>
       )}
       {kind === "return" && (
@@ -770,47 +750,6 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
           </label>
         </>
       )}
-      {kind === "payout" && (
-        <>
-          <p className="notice">Отметьте деньги, которые уже поступили на карту за выкупленные заказы Авито. Прибыль от этих продаж уже учтена.</p>
-          {select("account_id", "Аккаунт Авито", data.accounts.filter(a => a.marketplace === "avito"))}
-          {accountOrders.length === 0 ? (
-            <p className="muted">Нет выкупленных заказов без отмеченной выплаты.</p>
-          ) : (
-            accountOrders.map((o) => (
-              <label className="check line-block" key={o.id}>
-                <input
-                  type="checkbox"
-                  checked={selected.includes(o.id)}
-                  onChange={(e) =>
-                    setSelected(
-                      e.target.checked
-                        ? [
-                            ...selected.filter((id) =>
-                              accountOrders.some((x) => x.id === id),
-                            ),
-                            o.id,
-                          ]
-                        : selected.filter((id) => id !== o.id),
-                    )
-                  }
-                />
-                #{o.id} · {rub(o.actual_minor)}
-              </label>
-            ))
-          )}
-          <p className="muted">Заказы в пути смотрите в разделе «Продажи → В доставке». Эта форма не показывает выплаты Ozon и Яндекса.</p>
-          <h3>
-            Получено:{" "}
-            {rub(
-              data.orders
-                .filter((o) => selected.includes(o.id))
-                .reduce((s, o) => s + o.actual_minor, 0),
-            )}
-          </h3>
-          {field("date", "Дата поступления", "datetime-local")}
-        </>
-      )}
       {kind === "settings" && (
         <>
           {field(
@@ -873,7 +812,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
       <button
         className="primary submit"
         type="submit"
-        disabled={busy || (kind === "payout" && !selected.length)}
+        disabled={busy}
       >
         {busy
           ? "Сохраняю…"

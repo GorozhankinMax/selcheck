@@ -43,3 +43,5 @@ if __name__ == "__main__":
     with Session.begin() as db:
         lock(db)
         seed(db)
+        from api.services.finance import backfill_avito_receipts
+        backfill_avito_receipts(db)

@@ -254,8 +254,6 @@ def test_cash_distinct(db):
     purchase(db)
     id = order(db)
     bought(db, id)
-    assert sum(x.amount_minor for x in rows(db, Cash)) == -1000000
-    finance.payout(db, actor(db), {"ids": [id], "amount": "997"})
     db.flush()
     assert sum(x.amount_minor for x in rows(db, Cash)) == -900300
     with pytest.raises(ValueError):
@@ -458,13 +456,11 @@ def test_refund_requires_payout_and_limits_total(db):
     oid = order(db)
     bought(db, oid)
     orders.return_order(db, actor(db), {'id': oid, 'destination': 'OWN_WAREHOUSE'})
-    with pytest.raises(ValueError, match='выплата'):
-        finance.refund_cash(db, actor(db), {'id': oid, 'amount': '997'})
-    assert not rows(db, Cash, order_id=oid)
+    finance.refund_cash(db, actor(db), {'id': oid, 'amount': '997'})
+    assert sum(x.amount_minor for x in rows(db, Cash, order_id=oid)) == -99700
 
     paid = order(db)
     bought(db, paid)
-    finance.payout(db, actor(db), {'ids': [paid], 'amount': '997'})
     orders.return_order(db, actor(db), {'id': paid, 'destination': 'OWN_WAREHOUSE'})
     finance.refund_cash(db, actor(db), {'id': paid, 'amount': '500'})
     finance.refund_cash(db, actor(db), {'id': paid, 'amount': '497'})

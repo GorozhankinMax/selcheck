@@ -242,15 +242,7 @@ export function Home({ data, go, open, periodControl, reload }: ViewProps) {
         >
           Планирование закупок
         </LinkRow>
-        {data.pending_payout_minor > 0 && (
-          <LinkRow
-            icon={<Wallet size={19} />}
-            onClick={() => open("payout")}
-            sub={rub(data.pending_payout_minor)}
-          >
-            Ожидается выплата
-          </LinkRow>
-        )}
+
       </Card>
       {!data.products.length && (
         <Empty
@@ -1008,14 +1000,6 @@ export function OrderDetail({ data, id, open, act, go }: ViewProps) {
               Принять возврат
             </button>
           )}
-        {o.internal_status === "BOUGHT" && !o.paid && (
-          <button
-            className="secondary"
-            onClick={() => open("payout", { account_id: o.account_id })}
-          >
-            Деньги получены
-          </button>
-        )}
         {o.internal_status === "RETURNED" && o.paid && (
           <button className="secondary" onClick={() => open("refund", o)}>
             Возврат денег
@@ -1201,9 +1185,7 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
               />
             </div>
           </Card>
-          <button className="primary full" onClick={() => open("payout")}>
-            Отметить получение выплаты
-          </button>
+          <p className="muted">Выкупы Авито автоматически учитываются как полученные деньги на дату выкупа.</p>
           <Card>
             {[...r.cash]
               .sort((a, b) => b.date.localeCompare(a.date))

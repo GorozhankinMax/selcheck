@@ -94,18 +94,20 @@ def allocations(db, o):
 
 
 def buy(db, user, p):
+    from .finance import automatic_receipt, receive_avito_buyout
     o = get(db, Order, p["id"])
     if o.internal_status not in ["DELIVERY", "BOUGHT"]:
         fail("Сначала отметьте отправку")
     before = serialize(o)
     amount = money(p["actual"])
-    date = stamp(p.get("date"))
+    date = stamp(p.get("date") or o.bought_at)
     if date < stamp(o.ordered_at):
         fail("Выкуп не может быть раньше заказа")
     if (
         o.internal_status == "BOUGHT"
         and rows(db, PayoutOrder, order_id=o.id)
         and amount != o.actual_minor
+        and not automatic_receipt(db, o)
     ):
         fail("У заказа уже есть выплата. Исправьте выплату административной операцией")
     if o.internal_status == "DELIVERY":
@@ -126,10 +128,9 @@ def buy(db, user, p):
         o.tax_base_minor = (
             money(p["tax_base"]) if p["tax_base"] not in (None, "") else None
         )
-    o.finance_final = bool(
-        p.get("finance_final", get(db, Account, o.account_id).marketplace == "avito")
-    )
+    o.finance_final = get(db, Account, o.account_id).marketplace == "avito" or bool(p.get("finance_final", False))
     status(db, user, o, "BOUGHT")
+    receive_avito_buyout(db, user, o)
     audit(db, user, "orders", o.id, "Фактический выкуп", before, serialize(o))
     return {"id": o.id}
 

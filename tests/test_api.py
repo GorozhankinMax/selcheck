@@ -170,7 +170,6 @@ def test_ui_lifecycle_http(setup):
     for action, p in [
         ("order.ship", {"ids": [id]}),
         ("order.buy", {"id": id, "actual": "997"}),
-        ("payout.create", {"ids": [id], "amount": "997"}),
         ("order.return", {"id": id, "destination": "DEFECTIVE"}),
         ("finance.refund", {"id": id, "amount": "997"}),
     ]:
