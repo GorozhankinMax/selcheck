@@ -138,12 +138,19 @@ function App() {
                 value={period}
                 onChange={setPeriod}
                 options={[
+                  { id: "today", label: "Сегодня" },
                   { id: "week", label: "Неделя" },
-                  { id: "thirty", label: "30 дней" },
                   { id: "month", label: "Месяц" },
+                  { id: "all", label: "Весь период" },
                   { id: "custom", label: "Свой период" },
                 ]}
               />
+              {data && <div className="period-caption">
+                {period === "month" ? "Последние 30 дней · " : period === "week" ? "Последние 7 дней · " : ""}
+                {new Date(data.report.period.from).toLocaleDateString("ru-RU", {timeZone:data.settings.timezone || "Europe/Moscow"})}
+                {" — "}
+                {new Date(new Date(data.report.period.to).getTime() - 1).toLocaleDateString("ru-RU", {timeZone:data.settings.timezone || "Europe/Moscow"})}
+              </div>}
               {period === "custom" && (
                 <div className="date-range">
                   <input

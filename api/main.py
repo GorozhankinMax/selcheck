@@ -4,7 +4,7 @@ from datetime import date as CalendarDate, datetime, timedelta
 from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from pydantic import BaseModel, Field
 from api.db.models import *
@@ -370,12 +370,17 @@ def state(
         )
         if period:
             b = local_today + timedelta(days=1)
-            if period == "week":
+            if period == "today":
+                a = local_today
+            elif period == "week":
                 a = local_today - timedelta(days=6)
-            elif period == "thirty":
+            elif period in ("thirty", "month"):
                 a = local_today - timedelta(days=29)
-            elif period == "month":
-                a = local_today.replace(day=1)
+            elif period == "all":
+                dates = [db.scalar(select(func.min(field))) for field in
+                         (Order.ordered_at, Expense.date, Cash.date, Movement.created_at)]
+                a = min([local_today] + [stamp(d).astimezone(tz) for d in dates if d])
+                a = a.replace(hour=0, minute=0, second=0, microsecond=0)
             elif period == "custom":
                 try:
                     a = datetime.strptime(start_day or "", "%Y-%m-%d").replace(
@@ -391,7 +396,7 @@ def state(
         else:
             a = stamp(start) if start else stamp() - timedelta(days=30)
             b = stamp(end) if end else stamp()
-        if a >= b or b - a > timedelta(days=366):
+        if a >= b or (period != "all" and b - a > timedelta(days=366)):
             raise HTTPException(422, "Период должен составлять от 1 до 366 дней")
         products = []
         for p in rows(db, Product):

@@ -328,7 +328,7 @@ def report(db, start, end, calculated=None):
     ]
     chart = []
     day = start.astimezone(tz).replace(hour=0, minute=0, second=0, microsecond=0)
-    while day < end and len(chart) < 367:
+    while day < end:
         part = [
             x for x in selected if in_period(x["date"], day, day + timedelta(days=1))
         ]

@@ -500,7 +500,14 @@ svg {
   align-items: center;
   justify-content: flex-end;
   gap: 14px;
+  flex-wrap: wrap;
 }
+.period-caption {
+  flex-basis: 100%;
+  color: #8fa0b0;
+  font-size: 12px;
+}
+.period-control .tabs button { white-space: normal; min-height: 44px; }
 .period-control .tabs {
   margin: 0;
   background: #161d24;
@@ -1209,10 +1216,12 @@ pre {
   .period-control .tabs {
     width: 100%;
     justify-content: space-between;
+    gap: 2px;
   }
   .period-control .tabs button {
-    flex: 1;
-    padding: 8px 6px;
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 8px 3px;
   }
   .date-range {
     width: 100%;
