@@ -1186,6 +1186,12 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
             </div>
           </Card>
           <p className="muted">Выкупы Авито автоматически учитываются как полученные деньги на дату выкупа.</p>
+          <div className="section-title">
+            <h2>Операции</h2>
+            <button type="button" className="icon-button" aria-label="Добавить поступление с маркетплейса" title="Добавить поступление" onClick={() => open("marketplace_receipt")}>
+              <Plus size={22} aria-hidden="true" />
+            </button>
+          </div>
           <Card>
             {[...r.cash]
               .sort((a, b) => b.date.localeCompare(a.date))

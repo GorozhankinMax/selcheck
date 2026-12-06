@@ -30,6 +30,7 @@ export const titles: Row = {
   user: "Пользователь",
   fee: "Расход площадки",
   refund: "Возврат денег",
+  marketplace_receipt: "Поступление с маркетплейса",
 };
 export function Forms({ kind, item = {}, data, save, busy }: Props) {
   const [v, setV] = useState<Row>(() => ({
@@ -50,7 +51,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
     destination: "OWN_WAREHOUSE",
     category: "Прочее",
     rule: "revenue",
-    marketplace: "",
+    marketplace: kind === "marketplace_receipt" ? "ozon" : "",
     product_ids: [],
     period_start: new Date().toISOString().slice(0, 7) + "-01",
     period_end: new Date(
@@ -353,6 +354,10 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
           total_usd: v.total_usd, insurance_usd: v.insurance_usd, packaging_usd: v.packaging_usd,
         };
         break;
+      case "marketplace_receipt":
+        action = "finance.marketplace_receipt";
+        payload = {marketplace:v.marketplace,amount:v.amount,date:iso(v.date),reference:v.reference,comment:v.comment};
+        break;
       case "buy":
         action = "order.buy";
         payload = {
@@ -570,6 +575,14 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
           </p>
         </>
       )}
+      {kind === "marketplace_receipt" && <>
+        <p className="muted">Укажите деньги, которые уже поступили на ваш счет. Запись учитывается в движении средств и не увеличивает прибыль повторно.</p>
+        {select("marketplace", "Маркетплейс", [{id:"ozon",name:"Ozon"},{id:"yandex",name:"Яндекс Маркет"}])}
+        {field("amount", "Поступило на счет, ₽", "number")}
+        {field("date", "Дата поступления", "datetime-local")}
+        {field("reference", "Номер платежного документа", "text", false, "Необязательно. Поможет избежать повторного внесения выплаты.")}
+        {field("comment", "Комментарий", "text", false)}
+      </>}
       {kind === "buy" && (
         <>
           <p className="muted">

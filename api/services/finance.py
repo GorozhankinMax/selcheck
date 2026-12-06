@@ -69,6 +69,40 @@ def void_expense(db, user, p):
 AUTO_RECEIPT = "Выкуп Авито · заказ #"
 
 
+def marketplace_receipt(db, user, p):
+    marketplace = p.get("marketplace")
+    if marketplace not in ("ozon", "yandex"):
+        fail("Выберите Ozon или Яндекс Маркет")
+    amount = money(p["amount"])
+    if not amount:
+        fail("Укажите сумму больше нуля")
+    if not p.get("date"):
+        fail("Укажите дату поступления")
+    date = stamp(p["date"])
+    if date > stamp():
+        fail("Дата поступления не может быть в будущем")
+    reference = str(p.get("reference") or "").strip().removeprefix("№").strip().casefold() or None
+    comment = str(p.get("comment") or "").strip()
+    if reference and len(reference) > 120 or len(comment) > 500:
+        fail("Номер документа — до 120 символов, комментарий — до 500")
+    account = min(rows(db, Account, marketplace=marketplace), key=lambda a:a.id)
+    if reference and rows(db, Payout, account_id=account.id, reference=reference):
+        fail("Поступление с таким номером документа уже внесено")
+    receipt = Payout(account_id=account.id, amount_minor=amount, date=date, reference=reference)
+    db.add(receipt)
+    db.flush()
+    label = "Поступление · " + ("Ozon" if marketplace == "ozon" else "Яндекс Маркет")
+    if reference:
+        label += " · документ №" + reference
+    if comment:
+        label += " · " + comment
+    db.add(Cash(amount_minor=amount, date=date, label=label, payout_id=receipt.id))
+    audit(db, user, "payouts", receipt.id, "Фактическое поступление с маркетплейса",
+          after={"marketplace":marketplace,"amount_minor":amount,"date":date.isoformat(),
+                 "reference":reference,"comment":comment})
+    return {"id":receipt.id}
+
+
 def automatic_receipt(db, order):
     links = rows(db, PayoutOrder, order_id=order.id)
     return bool(links and any(c.label.startswith(AUTO_RECEIPT)

@@ -81,3 +81,17 @@ test('Avito buy form does not offer tax input', () => {
   assert.match(html, /деньги автоматически учитываются как полученные/);
 });
 
+test('marketplace receipt form records actual bank money without Avito or order checkboxes', () => {
+  const { Forms } = load('src/forms.tsx', {}, id => id === './api' ? {
+    today: () => '2026-12-06T12:00', rub: String,
+  } : id === './ozon-links' ? { OzonLinks: () => null } : id === './yandex-links' ? { YandexLinks: () => null } : id === './shipment-documents' ? { FilePicker: () => null } : require(id));
+  const html = renderToStaticMarkup(React.createElement(Forms, {
+    kind:'marketplace_receipt',busy:false,save:async()=>{},data:{accounts:[],products:[],orders:[]},
+  }));
+  assert.match(html,/Поступило на счет, ₽/);
+  assert.match(html,/Дата поступления/);
+  assert.match(html,/Номер платежного документа/);
+  assert.match(html,/Яндекс Маркет/);
+  assert.match(html,/не увеличивает прибыль повторно/);
+  assert.doesNotMatch(html,/Авито|type="checkbox"/);
+});

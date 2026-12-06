@@ -240,6 +240,8 @@ class Payout(Row, Base):
     account_id = Column(ForeignKey("marketplace_accounts.id"), nullable=False)
     amount_minor = Column(BigInteger, nullable=False)
     date = Column(DateTime(timezone=True), nullable=False)
+    reference = Column(String(120))
+    __table_args__ = (UniqueConstraint("account_id", "reference", name="uq_payout_account_reference"),)
 
 
 class PayoutOrder(Base):

@@ -91,6 +91,7 @@ COMMANDS = {
     "payout.create": finance.payout,
     "finance.transaction": finance.transaction,
     "finance.refund": finance.refund_cash,
+    "finance.marketplace_receipt": finance.marketplace_receipt,
     "mock.order": mock.ingest,
     "mock.finance": mock.finance_event,
 }
