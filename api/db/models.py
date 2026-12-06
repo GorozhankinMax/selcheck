@@ -241,7 +241,7 @@ class Payout(Row, Base):
     amount_minor = Column(BigInteger, nullable=False)
     date = Column(DateTime(timezone=True), nullable=False)
     reference = Column(String(120))
-    __table_args__ = (UniqueConstraint("account_id", "reference", name="uq_payout_account_reference"),)
+    __table_args__ = (Index("uq_payout_account_reference", "account_id", "reference", unique=True),)
 
 
 class PayoutOrder(Base):
