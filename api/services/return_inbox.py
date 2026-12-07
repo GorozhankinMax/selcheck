@@ -26,12 +26,13 @@ def pending(db):
                 ready = (label == "READY_FOR_PICKUP" if source == "yandex" else
                          event.get("pickup_status") == "ArrivedAtReturnPlace" or
                          label.lower() in ("в пункте выдачи","готов к получению","готов к выдаче"))
-                if not ready:
+                collected = source == "yandex" and label == "PICKED"
+                if not ready and not collected:
                     continue
                 result.append({"client":start.client,"ref":record.ref,"source":source,
                     "shop":config.get("name") or ("Ozon" if source=="ozon" else str(config.get("campaign"))),
                     "number":event["number"],"product":product.name,"quantity":event["qty"],
-                    "date":event["date"],"label":label,"ready":ready,
+                    "date":event["date"],"label":label,"ready":ready,"collected":collected,
                     "message":issues[record.ref]["message"]})
     return sorted(result,key=lambda r:(not r["ready"],r["date"],r["client"],r["ref"]))
 

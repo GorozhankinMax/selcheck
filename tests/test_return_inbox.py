@@ -105,7 +105,7 @@ def test_old_return_is_in_visible_total_without_new_batch_cost(setup,monkeypatch
     assert after['available']==before['available']==100
 
 
-@pytest.mark.parametrize('label',['IN_TRANSIT','PICKED','CREATED','ReturnedToOzon','ожидает отправки','на складе ozon','неизвестный статус'])
+@pytest.mark.parametrize('label',['IN_TRANSIT','CREATED','ReturnedToOzon','ожидает отправки','на складе ozon','неизвестный статус'])
 def test_only_pickup_points_are_in_home_queue(setup,monkeypatch,label):
     client,admin,sessions,now=prepare(setup,monkeypatch)
     with sessions.begin() as db:
@@ -124,3 +124,27 @@ def test_ozon_pickup_filter(setup,monkeypatch,label,status,visible):
         event=queue(db,'store',stamp(),'ozon')
         ledger.save(db,'store','event_return','r/bag',{**event,'label':label,'pickup_status':status})
     assert bool(client.get('/api/returns',headers=admin).json()['items'])==visible
+
+
+@pytest.mark.parametrize('old',[True,False])
+def test_yandex_picked_return_remains_visible_and_restocks_once(setup,monkeypatch,old):
+    client,admin,sessions,now=prepare(setup,monkeypatch)
+    with sessions.begin() as db:
+        if not old:
+            from api.services import old_stock
+            old_stock.adjust(db,1,-1)
+        event=queue(db,'yandex/10',now+timedelta(seconds=1))
+    before=client.get('/api/state',headers=admin).json()['products'][0]['stock']
+    with sessions.begin() as db:
+        ledger.save(db,'yandex/10','event_return','r/bag',{**event,'label':'PICKED'})
+    inbox=client.get('/api/returns',headers=admin).json()['items']
+    assert len(inbox)==1 and inbox[0]['collected'] and not inbox[0]['ready']
+    assert client.get('/api/state',headers=admin).json()['products'][0]['stock']==before
+    body={'client':'yandex/10','ref':'r/bag','received':True,'destination':'fbs','date':stamp().isoformat()}
+    assert cmd(client,admin,'marketplace.return.receive',body,key='picked-receipt-key').status_code==200
+    assert cmd(client,admin,'marketplace.return.receive',body,key='picked-receipt-key').status_code==200
+    after=client.get('/api/state',headers=admin).json()['products'][0]['stock']
+    assert after['own_available_total']==before['own_available_total']+1
+    assert after['legacy_own']==before['legacy_own']+(1 if old else 0)
+    assert after['OWN_WAREHOUSE']==before['OWN_WAREHOUSE']+(0 if old else 1)
+    assert client.get('/api/returns',headers=admin).json()['items']==[]

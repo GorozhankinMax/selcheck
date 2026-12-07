@@ -12,7 +12,7 @@ function ReturnRow({row,admin,refresh}:{row:Row;admin:boolean;refresh:()=>Promis
       <span className={row.ready?"return-ready":"muted"}>{row.label==="PICKED"?"Получен — проверьте":row.ready?"Можно забирать":"Ожидает сверки"}</span></div>
     <b>{row.product} · {row.quantity} шт.</b><small>Заказ {row.number}</small>
     <p className="muted">{row.source==="ozon"?row.label||row.message:({READY_FOR_PICKUP:"Прибыл в пункт выдачи",PICKED:"Выдан продавцу",IN_TRANSIT:"Возврат в пути"} as Row)[row.label]||row.message}</p>
-    {admin?<button className="secondary full" aria-expanded={expanded} onClick={()=>{setExpanded(!expanded);setError("");}}> {expanded?"Свернуть":"Подтвердить получение"}<ChevronDown size={16}/></button>:
+    {admin?<button className="secondary full" aria-expanded={expanded} onClick={()=>{setExpanded(!expanded);setError("");}}> {expanded?"Свернуть":row.collected?"Принять на склад":"Подтвердить получение"}<ChevronDown size={16}/></button>:
       <small className="muted">Приём подтверждает администратор</small>}
     {expanded&&<form className="form return-inbox-form" onSubmit={async e=>{
       e.preventDefault();setBusy(true);setError("");
@@ -34,21 +34,22 @@ function ReturnRow({row,admin,refresh}:{row:Row;admin:boolean;refresh:()=>Promis
 
 export function ReturnInbox({initial=[],admin,reload}:{initial?:Row[];admin:boolean;reload?:()=>Promise<void>}) {
   const [items,setItems]=useState(initial),[error,setError]=useState("");
-  const [expanded,setExpanded]=useState(false);
+  const [expanded,setExpanded]=useState<string>();
   useEffect(()=>{let active=true;
     const refresh=()=>api("/returns").then(r=>{if(active){setItems(r.items);setError("");}}).catch(e=>{if(active)setError(e.message);});
     refresh();const timer=setInterval(refresh,30000);return()=>{active=false;clearInterval(timer);};
   },[]);
   async function refresh(){const r=await api("/returns");setItems(r.items);await reload?.();}
-  const ready=items.filter(r=>r.ready);
-  if(!ready.length)return null;
-  return <section className="return-pickups">
-    <button className="dispatch-banner" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
-      <span className="icon-tile"><PackageCheck/></span><span><b>К получению</b><small>{counted(ready.length,["возврат","возврата","возвратов"])} · {counted(ready.reduce((n,r)=>n+r.quantity,0),["товар","товара","товаров"])}</small></span><ChevronRight/>
+  const groups=[{id:"pickup",title:"К получению",rows:items.filter(r=>r.ready)},
+    {id:"collected",title:"Принять на склад",rows:items.filter(r=>r.collected)}].filter(g=>g.rows.length);
+  if(!groups.length)return null;
+  return <>{groups.map(group=><section className="return-pickups" key={group.id}>
+    <button className="dispatch-banner" aria-expanded={expanded===group.id} onClick={()=>setExpanded(expanded===group.id?undefined:group.id)}>
+      <span className="icon-tile"><PackageCheck/></span><span><b>{group.title}</b><small>{group.id==="collected"?"Уже получены · ":""}{counted(group.rows.length,["возврат","возврата","возвратов"])} · {counted(group.rows.reduce((n,r)=>n+r.quantity,0),["товар","товара","товаров"])}</small></span><ChevronRight/>
     </button>
-    {expanded&&<div className="card return-inbox">
+    {expanded===group.id&&<div className="card return-inbox">
       {error&&<p className="error" role="alert">Не удалось обновить возвраты: {error}</p>}
-      {ready.map(r=><ReturnRow key={r.client+"/"+r.ref} row={r} admin={admin} refresh={refresh}/>)}
+      {group.rows.map(r=><ReturnRow key={r.client+"/"+r.ref} row={r} admin={admin} refresh={refresh}/>)}
     </div>}
-  </section>;
+  </section>)}</>;
 }
