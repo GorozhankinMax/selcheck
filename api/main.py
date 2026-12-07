@@ -528,6 +528,71 @@ def storage():
     )
 
 
+@app.post("/api/products/{id}/photo")
+async def upload_product_photo(id: int, request: Request, file: UploadFile = File(...)):
+    with Session() as db:
+        auth.current(request, db)
+        get(db, Product, id)
+    data = await file.read(10 * 1024 * 1024 + 1)
+    if len(data) > 10 * 1024 * 1024:
+        raise HTTPException(413, "Фото больше 10 МБ")
+    typ = ("image/png" if data.startswith(b"\x89PNG\r\n\x1a\n") else
+           "image/jpeg" if data.startswith(b"\xff\xd8\xff") else
+           "image/webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None)
+    if not typ:
+        raise HTTPException(422, "Выберите фото PNG, JPEG или WebP")
+    key = "products/" + str(uuid.uuid4())
+    client = storage()
+    client.put_object(Bucket=os.environ["S3_BUCKET"], Key=key, Body=data, ContentType=typ)
+    try:
+        with Session.begin() as db:
+            lock(db)
+            user = auth.current(request, db)
+            product = get(db, Product, id)
+            old_key = product.photo_key
+            product.photo_key = key
+            audit(db, user, "products", id, "Обновлено фото товара")
+    except Exception:
+        client.delete_object(Bucket=os.environ["S3_BUCKET"], Key=key)
+        raise
+    if old_key:
+        try:
+            client.delete_object(Bucket=os.environ["S3_BUCKET"], Key=old_key)
+        except Exception:
+            pass
+    return {"id":id,"photo_key":key}
+
+
+@app.get("/api/products/{id}/photo")
+def product_photo(id: int, request: Request, version: str = ""):
+    with Session() as db:
+        auth.current(request, db)
+        product = get(db, Product, id)
+        if not product.photo_key or (version and version != product.photo_key):
+            raise HTTPException(404, "Фото не найдено")
+        obj = storage().get_object(Bucket=os.environ["S3_BUCKET"], Key=product.photo_key)
+        return Response(obj["Body"].read(), media_type=obj["ContentType"],
+                        headers={"X-Content-Type-Options":"nosniff","Cache-Control":"private, max-age=86400"})
+
+
+@app.delete("/api/products/{id}/photo")
+def delete_product_photo(id: int, request: Request):
+    with Session.begin() as db:
+        lock(db)
+        user = auth.current(request, db)
+        product = get(db, Product, id)
+        old_key = product.photo_key
+        product.photo_key = None
+        if old_key:
+            audit(db, user, "products", id, "Удалено фото товара")
+    if old_key:
+        try:
+            storage().delete_object(Bucket=os.environ["S3_BUCKET"], Key=old_key)
+        except Exception:
+            pass
+    return {"ok":True}
+
+
 @app.post("/api/expenses/{id}/document")
 async def upload(id: int, request: Request, file: UploadFile = File(...)):
     return await upload_document(id, request, file, Expense, Document, "expense_id", "expenses")

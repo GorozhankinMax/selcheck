@@ -44,6 +44,7 @@ class Setting(Base):
 
 
 class Product(Row, Base):
+    photo_key = Column(String(250))
     __tablename__ = "products"
     name = Column(String(150), nullable=False)
     sku = Column(String(100), unique=True, nullable=False)

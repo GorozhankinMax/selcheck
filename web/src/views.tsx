@@ -1,3 +1,4 @@
+import {ProductImage, ProductPhotoEditor} from "./product-photo";
 import { OzonConnection } from "./ozon";
 import { ReturnInbox } from "./return-inbox";
 import { YandexConnection } from "./yandex";
@@ -474,7 +475,7 @@ export function Products({ data, go, open }: ViewProps) {
           onClick={() => go("product", p.id)}
         >
           <span className="product-art">
-            <Package size={30} strokeWidth={1.3} />
+            <ProductImage product={p}/>
           </span>
           <span className="product-copy">
             <b>{p.name}</b>
@@ -567,7 +568,7 @@ function Economy({ x }: { x: Row }) {
     </>
   );
 }
-export function ProductDetail({ data, id, go, open }: ViewProps) {
+export function ProductDetail({ data, id, go, open, reload }: ViewProps) {
   const p = data.products.find((p) => p.id === id);
   if (!p) return <Empty />;
   const x = data.report.groups.product_id[p.id];
@@ -586,6 +587,7 @@ export function ProductDetail({ data, id, go, open }: ViewProps) {
           </button>
         }
       />
+      <ProductPhotoEditor product={p} reload={reload}/>
       <Card>
         <div className="stock-hero">
           <span>Доступно на вашем складе</span>

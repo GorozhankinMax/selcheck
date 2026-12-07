@@ -40,6 +40,13 @@ export async function api(path: string, options: RequestInit = {}) {
   }
   return response.json();
 }
+export async function readProductPhoto(id: number, version: string, signal: AbortSignal) {
+  const response = await fetch(`/api/products/${id}/photo?version=${encodeURIComponent(version)}`, {
+    headers: {Authorization:"Bearer " + token}, signal,
+  });
+  if (!response.ok) throw new Error("Не удалось загрузить фото товара");
+  return response.blob();
+}
 export async function login() {
   const tg = (window as any).Telegram?.WebApp;
   tg?.ready();

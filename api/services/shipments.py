@@ -196,11 +196,23 @@ def update(db, user, p):
     old_total = sum(i.purchase_minor for i in items)
     old_date = stamp(s.ordered_at)
     if "items" in p:
+        if not p["items"]:
+            fail("В поставке должен остаться хотя бы один товар")
         additions = [i for i in p["items"] if not i.get("id")]
         existing = [i for i in p["items"] if i.get("id")]
         incoming = {integer(i["id"], 1): i for i in existing}
-        if len(incoming) != len(existing) or set(incoming) != {i.id for i in items}:
+        if len(incoming) != len(existing) or not set(incoming).issubset({i.id for i in items}):
             fail("Состав позиций изменился. Обновите экран")
+        removed = [i for i in items if i.id not in incoming]
+        if removed:
+            if s.status != "TRANSIT" or s.delivery_minor is not None or s.direct_minor or any(
+                i.received is not None or rows(db, Batch, shipment_item_id=i.id) for i in removed
+            ):
+                fail("Удалять товары можно только до приемки и распределения доставки")
+            for i in removed:
+                move(db, user, i.product_id, "CHINA_IN_TRANSIT", -i.quantity, "PURCHASE_CORRECTION", shipment=s.id)
+                db.delete(i)
+            items = [i for i in items if i.id in incoming]
         added_ids = set()
         if additions:
             if s.status != "TRANSIT" or s.delivery_minor is not None or s.direct_minor:
