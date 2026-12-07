@@ -16,6 +16,7 @@ from api import auth
 from api.services import old_stock
 from api.services import return_inbox
 from api.services import inspection
+from api.services import labels
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
@@ -528,6 +529,77 @@ def storage():
     )
 
 
+class LabelRequest(BaseModel):
+    kind: str = "shipment"
+    layout: str = "compact"
+
+
+@app.post("/api/orders/{id}/labels")
+def create_order_labels(id: int, request: Request, body: LabelRequest):
+    with Session.begin() as db:
+        user = auth.current(request, db)
+        order = get(db, Order, id)
+        parts = (order.external_order_id or "").split("/")
+        if order.sync_source == "ozon" and len(parts) >= 2:
+            posting = db.get(OzonRecord, (parts[0], "posting", parts[1]))
+            if posting and posting.data.get("scheme") == "fbo":
+                raise HTTPException(422, "Этот заказ отправляет склад Озона. Этикетка для самостоятельной отгрузки не требуется.")
+        from sqlalchemy import delete
+        db.execute(delete(LabelDocument).where(LabelDocument.expires_at <= stamp()))
+        active = list(db.scalars(select(LabelDocument).where(LabelDocument.actor_id == user.id)))
+        for doc in active:
+            if doc.order_id == id and doc.state == "pending" and doc.context["kind"] == body.kind and doc.context["layout"] == body.layout:
+                return labels.response(doc)
+        if len(active) >= 40:
+            raise HTTPException(429, "Слишком много документов. Повторите через 30 минут.")
+        try:
+            context, data = labels.prepare(order, body.kind, body.layout)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise HTTPException(502, "Маркетплейс вернул неполные данные этикеток. Повторите позже.") from None
+        context["order_state"] = order.internal_status
+        doc = LabelDocument(id=str(uuid.uuid4()), order_id=id, actor_id=user.id,
+                            expires_at=stamp()+timedelta(minutes=30), state="ready" if data else "pending",
+                            context=context, pdf=data)
+        db.add(doc)
+        return labels.response(doc)
+
+
+@app.get("/api/labels/{id}")
+def label_status(id: str, request: Request):
+    with Session.begin() as db:
+        user = auth.current(request, db)
+        doc = db.scalar(select(LabelDocument).where(LabelDocument.id == id).with_for_update())
+        if not doc or doc.actor_id != user.id or stamp(doc.expires_at) <= stamp():
+            raise HTTPException(410, "Документ истёк. Сформируйте этикетки заново.")
+        if doc.state == "pending":
+            try:
+                data = labels.finish(doc.context)
+                if data:
+                    doc.pdf = data
+                    doc.state = "ready"
+            except HTTPException as error:
+                if error.status_code in (429, 502):
+                    raise
+                doc.state = "error"
+                doc.error = error.detail
+            except (KeyError, TypeError, ValueError, OverflowError):
+                doc.state = "error"
+                doc.error = "Маркетплейс вернул неполные данные. Сформируйте этикетки заново."
+        return labels.response(doc)
+
+
+@app.get("/api/labels/{id}/pdf")
+def label_pdf(id: str, request: Request):
+    with Session() as db:
+        doc = db.get(LabelDocument, id)
+        labels.authorize_ticket(db, doc, request.headers.get("X-Label-Ticket", ""))
+        if doc.state != "ready" or not doc.pdf:
+            raise HTTPException(409, "Этикетки ещё не готовы")
+        return Response(doc.pdf, media_type="application/pdf", headers={
+            "Content-Disposition": 'inline; filename="selcheck-labels.pdf"',
+            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"})
+
+
 @app.post("/api/products/{id}/photo")
 async def upload_product_photo(id: int, request: Request, file: UploadFile = File(...)):
     with Session() as db:
@@ -699,3 +771,7 @@ if STATIC.exists():
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/print-labels/{id}", include_in_schema=False)
+    def label_print_page(id: str):
+        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})

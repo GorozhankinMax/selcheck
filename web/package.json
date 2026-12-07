@@ -1,6 +1,6 @@
 {
   "name": "selcheck",
-  "version": "0.34.1",
+  "version": "0.35.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,9 +9,10 @@
     "test": "node --test tests/*.test.cjs"
   },
   "dependencies": {
+    "lucide-react": "^0.468.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "lucide-react": "^0.468.0"
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",

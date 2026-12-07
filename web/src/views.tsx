@@ -1,4 +1,5 @@
 import {ProductImage, ProductPhotoEditor} from "./product-photo";
+import {LabelsButton} from "./labels";
 import { OzonConnection } from "./ozon";
 import { ReturnInbox } from "./return-inbox";
 import { YandexConnection } from "./yandex";
@@ -116,6 +117,7 @@ function OrderCard({
           </small>
         </span>
       </button>
+      <LabelsButton order={o} compact/>
     </div>
   );
 }
@@ -955,6 +957,7 @@ export function OrderDetail({ data, id, open, act, go }: ViewProps) {
         )}
       </Card>
       <div className="action-grid">
+        <LabelsButton order={o}/>
         {!["ozon","yandex"].includes(o.sync_source) && <>
         {o.internal_status === "RESERVED" && (
           <button

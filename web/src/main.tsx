@@ -21,6 +21,7 @@ import { Modal, Tabs } from "./ui";
 import { Forms, titles } from "./forms";
 import * as Views from "./views";
 import "./style.css";
+import {PrintLabelsPage} from "./labels";
 function App() {
   const [data, setData] = useState<State>();
   const [view, setView] = useState("home");
@@ -70,6 +71,13 @@ function App() {
     return () => tg?.BackButton?.offClick(back);
   }, [view, id, modal, quick]);
   function back() {
+    const dialogs = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
+    const topDialog = dialogs[dialogs.length - 1];
+    if (topDialog) {
+      const event = new Event("cancel", {cancelable:true});
+      if (topDialog.dispatchEvent(event)) topDialog.close();
+      return;
+    }
     if (modal) {setModal(undefined);return;}
     if (quick) {setQuick(false);return;}
     const previous = history.current.pop() ?? {view:"home"};
@@ -452,6 +460,6 @@ function CheckLogo() {
 }
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <App />
+    {location.pathname.startsWith("/print-labels/") ? <PrintLabelsPage/> : <App />}
   </React.StrictMode>,
 );

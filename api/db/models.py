@@ -12,6 +12,7 @@ from sqlalchemy import (
     UniqueConstraint,
     CheckConstraint,
     Text,
+    LargeBinary,
 )
 from sqlalchemy.orm import DeclarativeBase
 
@@ -315,6 +316,19 @@ class Command(Base):
     actor_id = Column(ForeignKey("users.id"), nullable=False)
     request_hash = Column(String, nullable=False)
     result = Column(JSON, nullable=False)
+
+
+class LabelDocument(Base):
+    """Short-lived print cache, separate from the accounting ledger."""
+    __tablename__ = "label_documents"
+    id = Column(String(36), primary_key=True)
+    order_id = Column(ForeignKey("orders.id"), nullable=False)
+    actor_id = Column(ForeignKey("users.id"), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    state = Column(String(20), nullable=False)
+    context = Column(JSON, nullable=False)
+    pdf = Column(LargeBinary)
+    error = Column(Text)
 
 
 # Keep metadata aligned with indexes introduced by migration f902ce58a712.

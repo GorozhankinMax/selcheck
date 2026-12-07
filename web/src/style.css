@@ -1524,3 +1524,32 @@ input::-webkit-datetime-edit { min-width: 0; padding: 0; }
 .photo-crop-zoom input { flex: 1; min-width: 0; accent-color: #78bdff; padding: 0; }
 .photo-crop-actions { display: flex; gap: 10px; }
 .photo-crop-actions button { flex: 1; min-height: 44px; padding: 10px; }
+.labels-dialog { width:min(660px,calc(100% - 24px)); max-height:calc(100dvh - 24px); overflow:auto; box-sizing:border-box; border:1px solid var(--line); border-radius:20px; padding:22px; background:var(--card,#1b242c); color:var(--text,#e8eef4); }
+.labels-dialog::backdrop { background:rgb(0 0 0 / 72%); }
+.labels-dialog > .muted { font-size:13px; line-height:1.5; margin:0 0 18px; }
+.labels-options { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px; }
+.labels-options label { min-width:0; font-size:13px; color:#afc1d1; }
+.labels-options select { display:block; width:100%; min-width:0; min-height:44px; margin-top:6px; padding:10px; border:1px solid #394755; border-radius:10px; background:#141c24; color:#ecf2f8; font:inherit; font-size:14px; }
+.labels-dialog > .primary { display:flex; align-items:center; gap:8px; margin:12px 0; }
+.labels-dialog > small { display:block; font-size:12px; line-height:1.5; }
+.labels-dialog .error { margin:14px 0; }
+.labels-number { margin-top:18px; font-size:14px; overflow-wrap:anywhere; }
+.label-pages { display:grid; justify-items:center; gap:16px; padding:20px 0; }
+.label-paper { background:white; max-width:100%; height:auto !important; box-shadow:0 3px 14px rgb(0 0 0 / 20%); }
+.label-paper canvas { display:block; width:100%; height:auto; }
+.label-print-page { padding:24px; max-width:960px; margin:auto; }
+.label-print-tools h1 { font-size:24px; }
+.label-print-tools p,.label-print-tools small { display:block; color:#afc1d1; font-size:14px; line-height:1.5; margin:14px 0; }
+.label-print-tools button { display:flex; align-items:center; gap:8px; }
+@media screen { .label-pages .label-paper { width:min(100%,520px) !important; } }
+@media (max-width:560px) { .labels-options { grid-template-columns:1fr; } }
+@media (max-width:380px) { .labels-dialog { padding:16px; } }
+@media print {
+  html,body,#root,.label-print-page { background:white !important; margin:0 !important; padding:0 !important; max-width:none !important; }
+  .label-print-tools { display:none !important; }
+  .label-pages { display:block; margin:0; padding:0; }
+  .label-paper { margin:0; max-width:none; box-shadow:none; break-inside:avoid; break-after:page; }
+  .label-paper:last-of-type { break-after:auto; }
+}
+.order-main { min-width:0; flex:1; }
+.order-row > .icon-button { flex-shrink:0; }
