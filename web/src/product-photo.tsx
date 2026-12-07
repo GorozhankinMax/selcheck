@@ -3,20 +3,27 @@ import {Camera, Package, Trash2} from "lucide-react";
 import {api, readProductPhoto, Row} from "./api";
 
 export function ProductImage({product}: {product:Row}) {
-  const [photo, setPhoto] = useState<{key:string;url:string}>();
+  const [photo, setPhoto] = useState<{key:string;url:string;background:string}>();
   useEffect(() => {
     if (!product.photo_key) return;
     const controller = new AbortController();
     let url = "";
-    readProductPhoto(product.id, product.photo_key, controller.signal).then(blob => {
+    readProductPhoto(product.id, product.photo_key, controller.signal).then(async blob => {
       if (controller.signal.aborted) return;
       url = URL.createObjectURL(blob);
-      setPhoto({key:product.photo_key,url});
+      const source = new Image(); source.src=url; await source.decode();
+      if (controller.signal.aborted) return;
+      // Continue the photo's own background when text makes the card taller.
+      // Keep the entire saved square visible instead of cropping it again.
+      const canvas=document.createElement("canvas");canvas.width=1;canvas.height=1;
+      const context=canvas.getContext("2d");let background="#f2f2f2";
+      if(context){context.drawImage(source,0,0,1,1,0,0,1,1);const [r,g,b,a]=context.getImageData(0,0,1,1).data;background=`rgba(${r},${g},${b},${a/255})`;}
+      setPhoto({key:product.photo_key,url,background});
     }).catch(() => { if (!controller.signal.aborted) setPhoto(undefined); });
     return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
   }, [product.id, product.photo_key]);
   return photo && photo.key === product.photo_key ?
-    <img src={photo.url} alt={product.name} className="product-photo"/> : <Package size={30} strokeWidth={1.3} aria-hidden="true"/>;
+    <img src={photo.url} alt={product.name} className="product-photo" style={{backgroundColor:photo.background}}/> : <Package size={30} strokeWidth={1.3} aria-hidden="true"/>;
 }
 
 function PhotoCrop({file,busy,onSave,onClose}: {file:File;busy:boolean;onSave:(blob:Blob)=>Promise<void>;onClose:()=>void}) {

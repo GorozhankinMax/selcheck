@@ -661,7 +661,7 @@ svg {
 }
 .product-art {
   position: relative;
-  align-self: center;
+  align-self: stretch;
   width: 100%;
   aspect-ratio: 1;
   display: flex;
@@ -677,7 +677,7 @@ svg {
   padding: 17px 0;
   overflow-wrap: anywhere;
 }
-.product-art .product-photo { position: absolute; inset: 0; object-fit: cover; }
+.product-art .product-photo { position: absolute; inset: 0; object-fit: contain; }
 .product-copy > b {
   display: block;
   font-size: 15px;
