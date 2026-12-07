@@ -876,6 +876,7 @@ export function ShipmentDetail({ data, id, open, reload }: ViewProps) {
         <div className="detail-line"><span>За перевод, {s.purchase_terms.transfer_percent}%</span><b>{rub(s.purchase_terms.transfer_minor)}</b></div>
         <div className="detail-line"><span>По расчету</span><b>{rub(s.purchase_terms.expected_minor)}</b></div>
         <div className="detail-line"><span>Фактически оплачено</span><b>{rub(s.purchase_terms.actual_minor)}</b></div>
+        {s.purchase_terms.actual_currency === "CNY" && <p className="muted">Оплачено {(s.purchase_terms.actual_cny_minor / 100).toLocaleString("ru-RU")} ¥ · пересчитано по курсу поставки.</p>}
         {!!s.purchase_terms.difference_minor && <p className="muted">Отличие от расчета: {rub(s.purchase_terms.difference_minor)}</p>}
       </Card>}
       {s.delivery_terms && <Card><h3>Оплата доставки</h3>{["Перевозка", "Страховка", "Упаковка"].map((label, index) => <div className="detail-line" key={label}><span>{label}</span><b>{rub(s.delivery_terms.parts_minor[index])}</b></div>)}</Card>}

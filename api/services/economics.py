@@ -271,6 +271,29 @@ def yandex_general_expenses(db, start, end):
     return amount
 
 
+def cash_view(cash):
+    """Net purchase corrections at the same effective date; keep the journal intact."""
+    groups, result = {}, []
+    prefixes = ("Закупка ", "Сторно закупки при исправлении ", "Исправленная закупка ")
+    for row in cash:
+        if not row.get("shipment_id") or not row["label"].startswith(prefixes):
+            result.append(row)
+            continue
+        key = (row["shipment_id"], stamp(row["date"]).astimezone(timezone.utc))
+        groups.setdefault(key, []).append(row)
+    for rows_ in groups.values():
+        amount = sum(r["amount_minor"] for r in rows_)
+        if not amount:
+            continue
+        latest = max(rows_, key=lambda r:r["id"])
+        label = latest["label"]
+        if len(rows_) > 1:
+            purchase = next((r for r in reversed(sorted(rows_, key=lambda r:r["id"])) if r["label"].startswith(("Закупка ", "Исправленная закупка "))), latest)
+            label = purchase["label"].replace("Исправленная закупка ", "Закупка ", 1) + " · сумма уточнена"
+        result.append({**latest,"amount_minor":amount,"label":label})
+    return result
+
+
 def report(db, start, end, calculated=None):
     entries, unapplied, losses, batches = calculated or calculate(db)
     selected = [x for x in entries if in_period(x["date"], start, end)]
@@ -315,7 +338,7 @@ def report(db, start, end, calculated=None):
         }
         for pid in set(x["product_id"] for x in selected)
     }
-    cash = [serialize(x) for x in rows(db, Cash) if in_period(x.date, start, end)]
+    cash = cash_view([serialize(x) for x in rows(db, Cash) if in_period(x.date, start, end)])
     cfg = config(db)
     tz = ZoneInfo(cfg.get("timezone", "Europe/Moscow"))
     today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)

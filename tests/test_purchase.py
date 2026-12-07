@@ -134,3 +134,25 @@ def test_product_dimensions_reallocate_delivery_without_cash(db):
     assert len(rows(db,Cash)) == cash_count
     for i in lines:
         assert rows(db,Batch,shipment_item_id=i.id)[0].total_cost_minor == i.purchase_minor+i.delivery_minor+i.direct_minor
+
+
+def test_actual_payment_cny_uses_rate_without_reapplying_commissions(db):
+    p=payload()
+    p.update(actual_payment_currency="CNY",actual_paid_cny="123.45",cny_rate="13.16",cargo_percent="10",transfer_percent="5",actual_paid="99999")
+    q=quote(p)
+    assert q["actual_minor"]==162460
+    assert q["actual_cny_minor"]==12345 and q["actual_currency"]=="CNY"
+    sid=shipments.create(db,actor(db),p)["id"]
+    db.flush()
+    s=get(db,Shipment,sid)
+    assert s.purchase_terms["actual_minor"]==162460
+    assert sum(c.amount_minor for c in rows(db,Cash,shipment_id=sid))==-162460
+    i=rows(db,ShipmentItem,shipment_id=sid)[0]
+    p.update(id=sid,edit_token=shipments.edit_token(db,s),date=s.ordered_at.isoformat(),cny_rate="14",items=[{**p["items"][0],"id":i.id}])
+    shipments.update(db,actor(db),p);db.flush()
+    assert sum(c.amount_minor for c in rows(db,Cash,shipment_id=sid))==-172830
+    assert s.purchase_terms["actual_currency"]=="CNY" and s.purchase_terms["actual_cny_minor"]==12345
+    assert s.purchase_terms["actual_minor"]==172830
+    for value in ["0","-1","0.001"]:
+        with pytest.raises(ValueError):quote({**p,"actual_paid_cny":value})
+    with pytest.raises(ValueError):quote({**p,"actual_payment_currency":"USD"})

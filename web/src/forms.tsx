@@ -40,6 +40,8 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
     transfer_percent: item.purchase_terms?.transfer_percent ?? "0",
     cny_rate: item.purchase_terms?.cny_rate ?? "",
     actual_paid: item.purchase_terms ? String(item.purchase_terms.actual_minor / 100) : "",
+    actual_payment_currency: item.purchase_terms?.actual_currency ?? "RUB",
+    actual_paid_cny: item.purchase_terms?.actual_cny_minor == null ? "" : String(item.purchase_terms.actual_cny_minor / 100),
     quantity: 1,
     weight_g: 0,
     length_mm: 0,
@@ -124,6 +126,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
   const quoteBody = purchaseEditable && v.currency === "CNY" ? JSON.stringify({
     items: lines.map(l => ({quantity: Number(l.quantity), unit_cost: l.unit_cost})),
     cny_rate: v.cny_rate, cargo_percent: v.cargo_percent, transfer_percent: v.transfer_percent, actual_paid: v.actual_paid,
+    actual_payment_currency:v.actual_payment_currency,actual_paid_cny:v.actual_paid_cny,
   }) : "";
   const [quote, setQuote] = useState<{body: string; value?: Row; error?: string}>({body: ""});
   useEffect(() => {
@@ -287,7 +290,11 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
         <div className="detail-line"><span>Итого по расчету</span><b>{rub(currentQuote.expected_minor)}</b></div>
       </> : <p className="muted">{quote.body === quoteBody && quote.error ? quote.error : "Заполните цены и курс для расчета."}</p>}
     </div>
-    {field("actual_paid", "Фактически оплачено, ₽", "number", true, "Общая оплата за товары с обеими комиссиями, без доставки. Именно эта сумма попадет в расходы и себестоимость.")}
+    {select("actual_payment_currency", "Валюта фактической оплаты", [{id:"RUB",name:"Рубли · ₽"},{id:"CNY",name:"Юани · ¥"}])}
+    {v.actual_payment_currency === "CNY" ? <>
+      {field("actual_paid_cny", "Фактически оплачено, ¥", "number", true, "Полная фактическая оплата в юанях, уже с комиссиями, без доставки. Переводим в рубли по курсу поставки; комиссии повторно не добавляются.")}
+      <div className="detail-line" aria-live="polite"><span>В рублях по курсу поставки</span><b>{currentQuote?.actual_minor != null ? rub(currentQuote.actual_minor) : "Укажите оплату и курс"}</b></div>
+    </> : field("actual_paid", "Фактически оплачено, ₽", "number", true, "Общая оплата за товары с обеими комиссиями, без доставки. Именно эта сумма попадет в расходы и себестоимость.")}
     {currentQuote?.difference_minor != null && currentQuote.difference_minor !== 0 && <p className="notice">Отличие от расчета: {rub(currentQuote.difference_minor)}. Фактическая оплата распределяется между товарами пропорционально их стоимости в юанях.</p>}
   </>;
   async function submit(e: FormEvent) {
@@ -316,7 +323,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
       case "shipment_edit":
         action = "shipment.update";
         payload = { id: item.id, edit_token: item.edit_token, number: v.number, supplier: v.supplier, date: v.date === new Date(new Date(item.ordered_at).getTime() - new Date(item.ordered_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16) ? item.ordered_at : iso(v.date), comment: v.comment,
-          ...(item.status === "TRANSIT" && item.delivery_minor === null && !item.direct_minor ? {currency: v.currency, cny_rate: v.cny_rate, cargo_percent: v.cargo_percent, transfer_percent: v.transfer_percent, actual_paid: v.actual_paid, items: lines.map(l => ({id: l.id, product_id: Number(l.product_id), quantity: Number(l.quantity), unit_cost: l.unit_cost}))} : {}) };
+          ...(item.status === "TRANSIT" && item.delivery_minor === null && !item.direct_minor ? {currency: v.currency, cny_rate: v.cny_rate, cargo_percent: v.cargo_percent, transfer_percent: v.transfer_percent, actual_paid: v.actual_paid, actual_payment_currency:v.actual_payment_currency, actual_paid_cny:v.actual_paid_cny, items: lines.map(l => ({id: l.id, product_id: Number(l.product_id), quantity: Number(l.quantity), unit_cost: l.unit_cost}))} : {}) };
         break;
       case "shipment":
         action = "shipment.create";
