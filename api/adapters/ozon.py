@@ -4,6 +4,7 @@ import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from math import ceil
+from threading import Lock
 import httpx
 from fastapi import HTTPException
 
@@ -34,7 +35,30 @@ def catalog_preview():
         raise HTTPException(502, "Не удалось получить каталог Ozon. Повторите проверку позже")
 
 
+_accrual_lock = Lock()
+_accrual_retry_at = 0.0
+
+
 def diagnostic_request(path, body):
+    # Seller API requires sequential accrual calls, including manual checks
+    # while the background import is running. Other API families stay independent.
+    global _accrual_retry_at
+    if not path.startswith("/v1/finance/accrual/"):
+        return _request(path, body)
+    with _accrual_lock:
+        remaining = ceil(_accrual_retry_at - time.monotonic())
+        if remaining > 0:
+            raise HTTPException(429, "Ожидаем снятия ограничения Ozon",
+                                headers={"Retry-After": str(remaining)})
+        try:
+            return _request(path, body)
+        except HTTPException as exc:
+            if exc.status_code == 429:
+                _accrual_retry_at = time.monotonic() + _report_delay((exc.headers or {}).get("Retry-After"))
+            raise
+
+
+def _request(path, body):
     client_id = os.getenv("OZON_CLIENT_ID", "").strip()
     key = os.getenv("OZON_API_KEY", "").strip()
     if not client_id or not key:

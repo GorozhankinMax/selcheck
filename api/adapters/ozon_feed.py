@@ -61,7 +61,8 @@ def postings(start, end):
                 date = p.get("created_at") or p.get("in_process_at")
                 if not date or not p["posting_number"] or not p["products"]:
                     raise ValueError("Неполное отправление Ozon")
-                yield {"number": p["posting_number"], "date": date, "scheme": scheme,
+                yield {"number": p["posting_number"], "order_number":p.get("order_number"),
+                       "date": date, "scheme": scheme,
                        "delivered_at": p.get("delivered_at"),
                        "after_ship": (p.get("cancellation") or {}).get("cancelled_after_ship"),
                        "status": p["status"], "items": [posting_item(i) for i in p["products"]]}
@@ -114,6 +115,22 @@ def returns_since(start, end):
                "scheme": str(r.get("schema", "")).lower(), "pickup_status":visual.get("sys_name")}
 
 
+def item_breakdown(raw, fee):
+    """Keep the original row for stable review IDs. Only trust reconciled parts."""
+    parts = {}
+    for product in (raw.get("item_fees") or {}).get("fees") or []:
+        if not product.get("sku") or not product.get("fees"):
+            return {}
+        sku = str(product["sku"])
+        for service in product["fees"]:
+            value = service.get("accrued") or {}
+            if value.get("currency") != fee["currency"] or value.get("amount") is None:
+                return {}
+            amount = Decimal(str(value["amount"]))
+            parts[sku] = parts.get(sku, 0) + money(abs(amount).normalize()) * (-1 if amount < 0 else 1)
+    return parts if sum(parts.values()) == fee["minor"] else {}
+
+
 def daily(day):
     body = {"date": str(day), "last_id": ""}
     result = []
@@ -140,6 +157,10 @@ def daily(day):
                 "cash_minor":money(abs(cash).normalize()) * (-1 if cash < 0 else 1)})
         if tax_components:
             fee["tax_components"] = tax_components
+        if fee["kind"] == "ITEM" and not skus:
+            breakdown = item_breakdown(a,fee)
+            if breakdown:
+                fee["item_breakdown"] = breakdown
         # Accept product-level breakdown only when every subtotal reconciles to
         # the authoritative signed daily amount. Never add child services twice.
         parts = []

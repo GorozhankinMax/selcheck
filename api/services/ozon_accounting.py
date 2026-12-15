@@ -82,7 +82,7 @@ LOC = {"fbs": "OWN_WAREHOUSE", "fbo": "MARKETPLACE_WAREHOUSE"}
 def tracked_unit(db, user, account, client, post, pid, sku, index, price, source="ozon"):
     loc = LOC[post["scheme"]]
     external = f"{client}/{post['number']}/{sku}/{index}"
-    if source == "yandex" and post["status"] == "cancelled" and post.get("after_ship") is False:
+    if post["status"] == "cancelled" and post.get("after_ship") is False:
         # A cancellation before dispatch never consumed a physical unit, even
         # when first observed after the warehouse has sold out.
         order = Order(account_id=account.id, external_order_id=external, sync_source=source,
@@ -101,10 +101,10 @@ def tracked_unit(db, user, account, client, post, pid, sku, index, price, source
         fail("Недостаточно принятого товара на своем складе")
     batches = db.scalars(select(Batch).filter_by(product_id=pid).order_by(Batch.received_at, Batch.id))
     def owned_balance(batch):
-        if source != "yandex" or loc != "MARKETPLACE_WAREHOUSE":
+        if loc != "MARKETPLACE_WAREHOUSE":
             return inventory.balance(db, pid, loc, batch.id)
         # The legacy inventory location is shared by marketplaces. Never let
-        # Yandex consume an Ozon return or an unidentified manual MP transfer.
+        # one account consume another account's returned stock.
         return sum(m.quantity for m in db.scalars(select(Movement).join(Order, Movement.order_id == Order.id)
             .where(Movement.product_id == pid, Movement.batch_id == batch.id,
                    Movement.location == loc, Order.account_id == account.id, Order.sync_source == source)))
@@ -288,11 +288,20 @@ def incomplete_orders(db, client, pending):
     for fee in pending:
         post = record(db, client, "posting", fee.get("number") or "")
         if post:
-            ids.update(oid for line in post.data["lines"].values() for oid in line["ids"])
+            for line in post.data["lines"].values():
+                for oid in line["ids"]:
+                    # A shared service awaiting attribution does not invalidate
+                    # the separate, SKU-specific costs of a closed refusal.
+                    order = db.get(Order, oid)
+                    if (order and order.internal_status in ("CANCELLED", "RETURNED")
+                            and fee.get("kind") in ("ITEM", "NON_ITEM")
+                            and fee["minor"] < 0 and not fee.get("skus")):
+                        continue
+                    ids.add(oid)
     return ids
 
 
-def distribute(db, client, charges, day=""):
+def distribute(db, client, charges, day="", unique_postings=None, sale_evidence=None):
     """Return actual net accrual per tracked order, excluded and unassigned totals."""
     tracked = defaultdict(int)
     excluded = 0
@@ -300,7 +309,7 @@ def distribute(db, client, charges, day=""):
     counts = defaultdict(int)
     for fee in charges:
         # Tax metadata must not invalidate existing fee-allocation decisions.
-        identity = {k:v for k,v in fee.items() if k != "tax_components"}
+        identity = {k:v for k,v in fee.items() if k not in ("tax_components", "item_breakdown")}
         signature = hashlib.sha256(json.dumps([day, identity], sort_keys=True).encode()).hexdigest()
         counts[signature] += 1
         ref = signature + "-" + str(counts[signature])
@@ -310,11 +319,31 @@ def distribute(db, client, charges, day=""):
             if choice.data["outside"]:
                 excluded += fee["minor"]
             elif len(choice.data["allocated"]) == 1 and list(choice.data["allocated"].values()) == [fee["minor"]]:
-                tracked[int(next(iter(choice.data["allocated"])))] += fee["minor"]
+                assigned = int(next(iter(choice.data["allocated"])))
+                tracked[assigned] += fee["minor"]
+                if sale_evidence is not None:
+                    sale_evidence[assigned] |= bool(fee.get("tax_components") or fee["minor"] > 0)
             else:
                 review.append(fee)
             continue
         post = record(db, client, "posting", fee["number"]) if fee["number"] else None
+        if not post and fee.get("kind") == "ITEM" and unique_postings and fee["number"] in unique_postings:
+            post = record(db, client, "posting", unique_postings[fee["number"]])
+        parts = fee.get("item_breakdown")
+        if parts and post and sum(parts.values()) == fee["minor"]:
+            targets = [(fee_target({**fee,"skus":[sku]},post.data["lines"]), amount)
+                       for sku, amount in parts.items()]
+            if any(target is None for target, _ in targets):
+                review.append(fee)
+                continue
+            for target, amount in targets:
+                if target == "outside":
+                    excluded += amount
+                else:
+                    tracked[target] += amount
+                    if sale_evidence is not None:
+                        sale_evidence.setdefault(target, False)
+            continue
         target = fee_target(fee, post.data["lines"] if post else {})
         if target is None:
             review.append(fee)
@@ -322,6 +351,9 @@ def distribute(db, client, charges, day=""):
             excluded += fee["minor"]
         else:
             tracked[target] += fee["minor"]
+            if sale_evidence is not None:
+                sale_evidence[target] |= bool(fee.get("tax_components") or
+                                              (fee.get("kind") == "POSTING" and fee["minor"] > 0))
     for oid in incomplete_orders(db, client, review):
         tracked.pop(oid, None)
     return tracked, excluded, review

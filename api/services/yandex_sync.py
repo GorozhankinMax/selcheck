@@ -25,13 +25,24 @@ def points_tick(business, month):
         with Session() as db:
             saved=ledger.record(db,client,"points_job",month)
             job=saved.data if saved else None
+            previous = ledger.record(db,client,"points",month)
+            if previous and previous.data.get("at") and stamp()-stamp(previous.data["at"]) < timedelta(hours=6):
+                return {"waiting":False, **previous.data}
         if not job or stamp()-stamp(job["at"]) > timedelta(hours=6):
             job={"id":reports.generate_points(business,month),"at":stamp().isoformat()}
             with Session.begin() as db:
                 lock(db)
                 ledger.save(db,client,"points_job",month,job)
             return {"waiting":True}
-        raw=reports.collect(job["id"],"netting_bonuses")
+        try:
+            raw=reports.collect(job["id"],"netting_bonuses")
+        except reports.FailedReport:
+            with Session.begin() as db:
+                lock(db)
+                failed = ledger.record(db,client,"points_job",month)
+                if failed and failed.data == job:
+                    db.delete(failed)
+            raise
         if raw is None:
             return {"waiting":True}
         result={"month":month,"at":stamp().isoformat(),**reports.points_summary(raw)}
@@ -49,10 +60,12 @@ def gather(config, since, until, known, financial_numbers=()):
     returns = list(feed.returns(config["campaign"],since,until))
     found = {str(r["id"]):r for r in raw if not r.get("fake")}
     missing = ({r["number"] for r in returns} | set(financial_numbers)) - set(found) - known
-    for number in missing:
-        for r in feed.postings(config["campaign"],{"orders":[int(number)]}):
-            if str(r["id"]) == number and not r.get("fake"):
-                found[number] = r
+    missing_ids = sorted({int(number) for number in missing})
+    for offset in range(0,len(missing_ids),50):
+        batch = missing_ids[offset:offset+50]
+        for r in feed.postings(config["campaign"],{"orders":batch}):
+            if int(r["id"]) in batch and not r.get("fake"):
+                found[str(r["id"])] = r
     # Statistics expose only a calendar date; get exact order creation timestamps.
     exact = {}
     windows = defaultdict(list)
@@ -143,7 +156,7 @@ def reconcile(db, client, config):
     return excluded,pending
 
 
-def tick(client):
+def tick(client, allow_generation=True):
     with Session() as db:
         active = ledger.record(db,client,"control","start")
         if not active:
@@ -163,12 +176,18 @@ def tick(client):
     finance_error = None
     try:
         if job:
+            if job.get("at") and now-stamp(job["at"]) > timedelta(hours=6):
+                raise reports.FailedReport("Истекло время формирования отчёта Яндекса")
             charges = reports.collect(job["id"])
-        else:
+            if charges is None and not job.get("at"):
+                job = {**job,"at":now.isoformat()}
+        elif allow_generation:
             report_start = date.fromisoformat(progress.get("report_cursor",str(first)))
             report_end = min(report_start+timedelta(days=27),today)
             job = {"id":reports.generate(config,str(report_start),str(report_end)),
-                   "from":str(report_start),"to":str(report_end)}
+                   "from":str(report_start),"to":str(report_end),"at":now.isoformat()}
+        else:
+            finance_error = progress.get("finance_error")
         if charges is not None:
             settlements = reports.settlements(charges)
             charges = reports.identify([r for r in charges
@@ -179,9 +198,12 @@ def tick(client):
                 if not ref or (ref in seen and seen[ref] != r):
                     fail("Неоднозначный ID финансовой операции")
                 seen[ref] = r
+    except reports.FailedReport as e:
+        job = None
+        finance_error = str(e)
     except Exception as e:
         charges = None
-        finance_error = str(e.detail) if isinstance(e,HTTPException) else "Не удалось обработать финансовый отчет Яндекса"
+        finance_error = str(e.detail) if isinstance(e,HTTPException) else str(e) if isinstance(e,ValueError) else "Не удалось обработать финансовый отчет Яндекса"
     numbers = {str(r["orderId"]) for r in (charges or []) if r.get("orderId") and str(r["orderId"]).isdigit()}
     posts,returns,errors = gather(config,str(since),str(until),known,numbers)
     if progress.get("caught_up") and until < today-timedelta(days=1):
@@ -192,7 +214,8 @@ def tick(client):
     with Session.begin() as db:
         lock(db)
         current = ledger.record(db,client,"control","progress")
-        if (current.data if current else {}) != progress:
+        active = ledger.record(db,client,"control","start")
+        if not active or active.data != config or (current.data if current else {}) != progress:
             return
         user = get(db,User,config["actor"])
         for p in posts:
@@ -256,6 +279,10 @@ def tick(client):
                 db.delete(old)
         elif job:
             ledger.save(db,client,"control","report",job)
+        elif finance_error:
+            failed = ledger.record(db,client,"control","report")
+            if failed:
+                db.delete(failed)
         db.flush()
         excluded,pending = reconcile(db,client,config)
         # Catch up, then revisit the full history in bounded windows, including late corrections.
@@ -263,6 +290,8 @@ def tick(client):
         ledger.save(db,client,"control","progress",{"at":now.isoformat(),"cursor":str(cursor),
             "caught_up":progress.get("caught_up") or until >= today,
             "report_cursor":report_cursor,"issues":issues,"pending":pending,"excluded":excluded,
+            "last_request_at":now.isoformat() if allow_generation else progress.get("last_request_at"),
+            "last_report_at":now.isoformat() if charges is not None else progress.get("last_report_at"),
             "report_waiting":charges is None,"finance_error":finance_error,"error":None})
         for process in ("orders","finance"):
             state = get(db,Integration,("yandex",process))
@@ -278,12 +307,45 @@ def sync():
     try:
         with Session() as db:
             clients = [r.client for r in rows(db,YandexRecord,kind="control",ref="start")]
+            waiting = []
+            for client in clients:
+                if not ledger.record(db,client,"control","report"):
+                    progress = ledger.record(db,client,"control","progress")
+                    last = progress.data.get("last_request_at") if progress else None
+                    waiting.append((last or "", client))
+        # Rotate among shops. A failed shop must not starve other campaigns.
+        selected = min(waiting)[1] if waiting else None
+        now = stamp().astimezone(TZ)
+        month = (now.date().replace(day=1)-timedelta(days=1) if now.minute//5%2 else now.date()).strftime('%Y-%m')
+        # Reserve a separate slot for monthly statements on multi-shop businesses.
+        with Session() as db:
+            businesses=sorted({r.data['business'] for r in rows(db,YandexRecord,kind='control',ref='start')})
+            due = []
+            for business in businesses:
+                scope = f"yandex-business/{business}"
+                last = ledger.record(db,scope,"points",month)
+                job = ledger.record(db,scope,"points_job",month)
+                if last and last.data.get("at") and now-stamp(last.data["at"]) < timedelta(hours=6):
+                    continue
+                polling = job and now-stamp(job.data["at"]) <= timedelta(hours=6)
+                if polling or selected is None or (len(clients)>1 and now.minute<10):
+                    due.append(business)
+                    if not polling:
+                        selected = None
+                        break
+        errors = {}
+        order_errors = {}
         for client in clients:
             try:
-                tick(client)
+                tick(client, allow_generation=client == selected)
+                with Session() as db:
+                    progress = ledger.record(db,client,"control","progress")
+                    if progress and progress.data.get("finance_error"):
+                        errors[client] = progress.data["finance_error"]
             except Exception as e:
                 logging.getLogger(__name__).warning("Yandex sync failed (%s)",type(e).__name__)
                 message = e.detail if isinstance(e,HTTPException) else str(e) if isinstance(e,ValueError) else "Ошибка обработки ответа Яндекса"
+                order_errors[client] = message
                 with Session.begin() as db:
                     lock(db)
                     previous = ledger.record(db,client,"control","progress")
@@ -292,11 +354,15 @@ def sync():
                     state.status,state.error = "ERROR",message
         # One business report per pass, shared across shops. It is a separate
         # statement: never feed monthly point rows into order proceeds again.
-        with Session() as db:
-            businesses=sorted({r.data['business'] for r in rows(db,YandexRecord,kind='control',ref='start')})
-        now=stamp().astimezone(TZ)
-        month=(now.date().replace(day=1)-timedelta(days=1) if now.minute//5%2 else now.date()).strftime('%Y-%m')
-        for business in businesses:
+        for process, failures in (("orders",order_errors), ("finance",{**order_errors, **errors})):
+            if not failures:
+                continue
+            with Session.begin() as db:
+                lock(db)
+                state = get(db,Integration,("yandex",process))
+                state.status = "ERROR"
+                state.error = " · ".join(f"{client}: {message}" for client,message in failures.items())
+        for business in due:
             try:
                 points_tick(business,month)
             except Exception:

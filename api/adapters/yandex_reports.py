@@ -3,6 +3,9 @@ import io
 import json
 import zipfile
 import hashlib
+import time
+from threading import Lock
+from fastapi import HTTPException
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import PurePosixPath
@@ -13,16 +16,34 @@ from api.adapters.yandex_feed import signed
 from api.services.common import fail
 
 
+class FailedReport(ValueError):
+    """This report ID cannot become ready."""
+
+
+_generation_lock = Lock()
+_next_generation = 0.0
+
+
+def _generate(body):
+    # One shared quota for all shops, previews and monthly statements.
+    global _next_generation
+    with _generation_lock:
+        now = time.monotonic()
+        if now < _next_generation:
+            raise HTTPException(429, "Очередь отчётов Яндекса. Повторите через 2 минуты")
+        _next_generation = now + 121
+    return request("POST", "/v2/reports/united-netting/generate",
+                   {"format":"JSON", "language":"RU"}, body)["result"]["reportId"]
+
+
 def generate(config, start, end):
-    return request("POST", "/v2/reports/united-netting/generate", {"format":"JSON", "language":"RU"},
-                   {"businessId":config["business"], "campaignIds":[config["campaign"]],
-                    "dateFrom":start, "dateTo":end})["result"]["reportId"]
+    return _generate({"businessId":config["business"], "campaignIds":[config["campaign"]],
+                      "dateFrom":start, "dateTo":end})
 
 
 def generate_points(business, month):
     year, number = map(int, month.split("-"))
-    return request("POST", "/v2/reports/united-netting/generate", {"format":"JSON", "language":"RU"},
-        {"businessId":business,"monthOfYear":{"year":year,"month":number}})["result"]["reportId"]
+    return _generate({"businessId":business,"monthOfYear":{"year":year,"month":number}})
 
 
 def parse_archive(content, sheet="transaction_date"):
@@ -48,6 +69,8 @@ def collect(report_id, sheet="transaction_date"):
         return []
     if result["status"] in ("PENDING", "PROCESSING"):
         return None
+    if result["status"] == "FAILED":
+        raise FailedReport("Яндекс завершил отчёт с ошибкой. Требуется новый запрос")
     if result["status"] != "DONE":
         fail("Яндекс не смог сформировать финансовый отчет")
     url = result["file"]

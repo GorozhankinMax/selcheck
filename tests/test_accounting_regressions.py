@@ -152,6 +152,7 @@ def test_two_ozon_returns_then_fbo_resale_keep_stock_and_cost(setup,monkeypatch)
     assert all(r['destination']=='fbo' for r in returns)
     posts=[p('bought',1,'delivered'),p('refusal-a',2),p('refusal-b',3),p('resale',5,'delivering','fbo')]
     events=[(stamp(p['date']),0,p['number'],p) for p in posts]+[(stamp(r['date']),1,r['id'],r) for r in returns]
+    events.append((now,1,'in-transit',dict(number='earlier',offer='bag',final=False,pickup_status='MovingToSeller')))
     monkeypatch.setattr(ozon_sync,'gather',lambda *a:(sorted(events,key=lambda x:x[:3]),[]))
     ozon_sync.sync();ozon_sync.sync()
     with sessions() as db:
@@ -161,7 +162,7 @@ def test_two_ozon_returns_then_fbo_resale_keep_stock_and_cost(setup,monkeypatch)
         assert stock['CUSTOMER_DELIVERY']==1
         assert len(rows(db,Order))==4
         assert sorted(o.internal_status for o in rows(db,Order))==['BOUGHT','DELIVERY','RETURNED','RETURNED']
-        assert not ledger.record(db,'store','control','progress').data['issues']
+        assert [x['ref'] for x in ledger.record(db,'store','control','progress').data['issues']]==['in-transit']
         assert len([e for e in economics.calculate(db)[0] if e['cost']])==1
 
 
@@ -240,3 +241,101 @@ def test_yandex_scheduled_payment_and_reference_points_are_not_profit(setup,monk
         assert entry['pending_accrual']==279000 and entry['profit']==entry['revenue']==0
         from api.db.models import Cash
         assert not [c for c in rows(db,Cash) if c.order_id==entry['order_id']]
+
+def test_failed_report_restarts_same_window_without_erasing_history(setup, monkeypatch):
+    _,_,sessions,now = prepare(setup,monkeypatch)
+    client = "yandex/10"
+    monkeypatch.setattr(sync,"gather",lambda *a:([],[],[]))
+    monkeypatch.setattr(sync.reports,"request",lambda *a:{"result":{"status":"FAILED"}})
+    monkeypatch.setattr(sync.reports,"generate",lambda *a:"new")
+    with sessions.begin() as db:
+        ledger.save(db,client,"control","report",{"id":"failed"})
+        ledger.save(db,client,"settlements","previous",{"items":[]})
+    sync.tick(client)
+    with sessions() as db:
+        assert not ledger.record(db,client,"control","report")
+        assert ledger.record(db,client,"control","progress").data["finance_error"]
+        assert ledger.record(db,client,"settlements","previous")
+    sync.tick(client)
+    with sessions() as db:
+        assert ledger.record(db,client,"control","report").data["id"]=="new"
+
+
+def test_yandex_quota_is_shared(monkeypatch):
+    reports=sync.reports
+    monkeypatch.setattr(reports,"_next_generation",0)
+    monkeypatch.setattr(reports,"request",lambda *a:{"result":{"reportId":"ok"}})
+    assert reports.generate_points(1,"2026-11")=="ok"
+    with pytest.raises(HTTPException) as exc:
+        reports.generate({"business":1,"campaign":2},"2026-11-01","2026-11-02")
+    assert exc.value.status_code==429
+
+
+def test_pending_cost_and_short_order_number(setup,monkeypatch):
+    _,_,_,sessions=prepare_ozon(setup,monkeypatch)
+    now=stamp()
+    new={**post("1-2-1",now+timedelta(seconds=1)),"order_number":"1-2"}
+    events=[(now,0,"old",post("old",now)),(stamp(new["date"]),0,new["number"],new)]
+    charges=[dict(number="1-2",kind="ITEM",minor=-300,skus=[],currency="RUB"),
+             dict(number="1-2-1",kind="POSTING",minor=-900,skus=["bag"],currency="RUB")]
+    monkeypatch.setattr(ozon_sync,"gather",lambda *a:(events,charges))
+    ozon_sync.sync()
+    with sessions() as db:
+        x,=economics.calculate(db)[0]
+        assert x["accrual_pending"] and x["cost"]>0 and x["revenue"]==0
+        assert x["fees"]==1200 and x["profit"]==-1200-x["cost"]
+        assert economics.totals([x])["pending_units"]==1
+    charges.append({**charges[1],"minor":80000})
+    ozon_sync.sync()
+    with sessions() as db:
+        x,=economics.calculate(db)[0]
+        assert not x["accrual_pending"] and x["profit"]==78800-x["cost"]
+        assert x["cost"]>0
+
+def test_missing_market_orders_batched(monkeypatch):
+    calls=[]
+    def postings(campaign,body):
+        if "orders" in body:
+            calls.append(body["orders"])
+        return []
+    monkeypatch.setattr(sync.feed,"postings",postings)
+    monkeypatch.setattr(sync.feed,"returns",lambda *a:[])
+    sync.gather({"campaign":10},"2026-12-01","2026-12-02",{"1"},set(map(str,range(1,104))))
+    assert list(map(len,calls))==[50,50,2]
+    assert sum(calls,[])==list(range(2,104))
+
+
+def test_ozon_cancel_before_dispatch_never_moves_goods(setup,monkeypatch):
+    from api.db.models import Movement, Order
+    from api.services import old_stock
+    _,_,_,sessions=prepare_ozon(setup,monkeypatch)
+    with sessions.begin() as db:
+        old_stock.adjust(db,1,-1)
+        cfg=ledger.record(db,"store","control","start").data
+        event={**post("cancel",stamp()+timedelta(seconds=1)),"status":"cancelled","after_ship":False}
+        ledger.apply_post(db,rows(db,User)[0],"store",cfg,event)
+        db.flush()
+        order,=rows(db,Order)
+        assert order.internal_status=="CANCELLED"
+        assert not rows(db,Movement,order_id=order.id)
+
+def test_item_breakdown_requires_exact_total_and_preserves_choice(setup,monkeypatch):
+    from api.adapters import ozon_feed
+    _,_,_,sessions=setup
+    def part(sku,value):
+        return {"sku":sku,"fees":[{"accrued":{"amount":value,"currency":"RUB"}}]}
+    raw={"unit_number":"p","accrued_category":"ITEM","total_amount":{"amount":"-5.90","currency":"RUB"},
+         "item_fees":{"fees":[part(1,"-1.98"),part(2,"-3.92")]}}
+    monkeypatch.setattr(ozon_feed,"pages",lambda *a:[raw])
+    fee,=ozon_feed.daily("2026-12-01")
+    with sessions.begin() as db:
+        ledger.save(db,"store","posting","p",{"lines":{"1":{"qty":1,"ids":[1]},"2":{"qty":1,"ids":[2]}}})
+        db.flush()
+        assert ledger.distribute(db,"store",[fee])==({1:-198,2:-392},0,[])
+        raw["total_amount"]["amount"]="-5.91"
+        assert "item_breakdown" not in ozon_feed.daily("2026-12-01")[0]
+        original={k:v for k,v in fee.items() if k!="item_breakdown"}
+        _,_,review=ledger.distribute(db,"store",[original])
+        ledger.save(db,"store","fee_choice",review[0]["ref"],{"outside":True})
+        db.flush()
+        assert ledger.distribute(db,"store",[fee])==({},-590,[])

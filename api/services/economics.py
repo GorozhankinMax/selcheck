@@ -35,13 +35,14 @@ def calculate(db):
     # Ozon daily reports already include all posting-level withholdings.
     # Bridge gross sales to the signed net exactly once, including late refunds.
     ozon_net = {}
+    expenses_only = {int(oid) for r in rows(db, OzonRecord, kind="control", ref="expenses_only") for oid in r.data}
     for snapshot in rows(db, OzonRecord, kind="control", ref="net"):
         ozon_net.update({int(oid): amount for oid, amount in snapshot.data.items()})
     for snapshot in rows(db, YandexRecord, kind="control", ref="net"):
         ozon_net.update({int(oid): amount for oid, amount in snapshot.data.items()})
     for o in orders:
         if o.sync_source in ("ozon", "yandex"):
-            gross = (o.actual_minor or 0) if o.internal_status == "BOUGHT" else 0
+            gross = (o.actual_minor or 0) if o.internal_status == "BOUGHT" and o.id not in expenses_only else 0
             # No confirmed accrual means no contribution from proceeds yet.
             net = ozon_net.get(o.id,0)
             # A positive accrual before buyout (or before a return's refund)
@@ -77,7 +78,7 @@ def calculate(db):
         oi = items[o.id]
         weights = [i.price_minor * i.quantity or i.quantity for i in oi]
         bought = o.internal_status == "BOUGHT"
-        accrual_pending = o.sync_source in ("ozon", "yandex") and o.id not in ozon_net
+        accrual_pending = o.sync_source in ("ozon", "yandex") and (o.id not in ozon_net or (bought and o.id in expenses_only))
         revenue = split(o.actual_minor or 0, weights) if bought and not accrual_pending else [0] * len(oi)
         charges = split(abs(fees[o.id]), weights) if fees[o.id] else [0] * len(oi)
         pending = max(ozon_net.get(o.id,0),0) if o.sync_source in ("ozon","yandex") and not bought else 0
@@ -101,7 +102,9 @@ def calculate(db):
             else [0] * len(oi)
         )
         for ix, i in enumerate(oi):
-            cost = sum(costs.get(("sale", a.id), 0) for a in alloc[i.id])
+            # FIFO cost is known at buyout even when the financial report is late.
+            allocation_costs = {a.id: costs.get(("sale", a.id), 0) for a in alloc[i.id]}
+            cost = sum(allocation_costs.values())
             entries.append(
                 {
                     "order_id": o.id,
@@ -130,10 +133,10 @@ def calculate(db):
                     "tax_missing": tax_missing,
                     "expenses": 0,
                     "promotion": 0,
-                    "preliminary": not o.finance_final
+                    "preliminary": accrual_pending or not o.finance_final
                     or any(batches[a.batch_id].preliminary for a in alloc[i.id]),
                     "allocations": alloc[i.id],
-                    "allocation_costs": {a.id: costs.get(("sale", a.id), 0) for a in alloc[i.id]},
+                    "allocation_costs": allocation_costs,
                 }
             )
     # Allocations are computed from source facts, never stored stale. Remainders use largest remainder.
@@ -233,6 +236,9 @@ def totals(entries):
     exceptions = [x for x in entries if x.get("status") in ("CANCELLED", "RETURNED")]
     other = [x for x in entries if not x["bought_units"] and x.get("status") not in ("CANCELLED", "RETURNED")]
     out["bought_profit"] = sum(x["profit"] for x in bought)
+    out["pending_units"] = sum(x["bought_units"] for x in bought if x.get("accrual_pending"))
+    out["unreported_exceptions"] = sum(x["ordered_units"] for x in exceptions if x.get("accrual_pending"))
+    out["preliminary"] |= bool(out["unreported_exceptions"])
     out["exception_profit"] = sum(x["profit"] for x in exceptions)
     out["other_profit"] = sum(x["profit"] for x in other)
     out["exception_units"] = sum(x["ordered_units"] for x in exceptions)
@@ -298,6 +304,8 @@ def report(db, start, end, calculated=None):
     entries, unapplied, losses, batches = calculated or calculate(db)
     selected = [x for x in entries if in_period(x["date"], start, end)]
     total = totals(selected)
+    total["sync_errors"] = [s.marketplace for s in rows(db, Integration, process="finance") if s.status == "ERROR"]
+    total["preliminary"] |= bool(total["sync_errors"])
     total["tax_by_marketplace"] = {
         mp: sum(x["tax"] for x in selected if x["marketplace"] == mp)
         for mp in ("ozon", "yandex")
@@ -466,6 +474,7 @@ def shipment_economics(db, sid, calculated=None):
         profits = split(abs(x["profit"]), weights)
         for a, r, p in zip(aa, revenues, profits):
             if a.batch_id in bs:
+                out["preliminary"] |= bool(x["bought_units"] and x["accrual_pending"])
                 out["bought_units"] += a.quantity if x["bought_units"] else 0
                 out["revenue"] += r
                 # True batch COGS, with non-COGS amounts split by quantity.

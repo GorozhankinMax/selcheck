@@ -203,10 +203,11 @@ export function Home({ data, go, open, periodControl, reload }: ViewProps) {
           />
           <Metric
             label="Маржа бизнеса"
-            value={`${r.total.revenue ? ((r.total.net_profit / r.total.revenue) * 100).toFixed(1) : "0"}%`}
+            value={r.total.revenue ? `${((r.total.net_profit / r.total.revenue) * 100).toFixed(1)}%` : "—"}
             sub="От выручки выкупов"
           />
         </div>
+        <ReportNotes x={r.total} />
         <Chart points={r.chart} />
       </Card>
       <div className="two compact">
@@ -520,6 +521,13 @@ export function Products({ data, go, open }: ViewProps) {
     </>
   );
 }
+function ReportNotes({ x }: { x: Row }) {
+  return <>
+    {!!x.sync_errors?.length && <p className="muted">Ошибка обновления финансовых отчётов · {x.sync_errors.join(", ")}. Показаны последние доступные данные.</p>}
+    {!!x.pending_units && <p className="muted">Выкупы без подтверждённой выручки · {x.pending_units} шт. Себестоимость и известные расходы уже вычтены. Прибыль уточнится после отчёта.</p>}
+    {!!x.unreported_exceptions && <p className="muted">Отказы и возвраты без финансовых строк · {x.unreported_exceptions} шт. Удержания пока не подтверждены.</p>}
+  </>
+}
 function Economy({ x }: { x: Row }) {
   return (
     <>
@@ -530,18 +538,19 @@ function Economy({ x }: { x: Row }) {
           sub={`${x.bought_units} шт.`}
         />
         <Metric
-          label="Итог товара за период"
+          label="Итог за период"
           value={<Money value={x.profit} />}
-          sub={`Без вычета налога · маржа ${Number(x.margin).toFixed(1)}%`}
+          sub={`До налога${x.preliminary ? " · предварительно" : ""}${x.revenue ? " · маржа " + Number(x.margin).toFixed(1) + "%" : ""}`}
         />
       </div>
       <div className="detail-line">
         <span>Прибыль выкупленного / шт.</span>
-        <Money value={x.bought_units ? x.bought_profit / x.bought_units : 0} />
+        {x.pending_units || !x.bought_units ? <span>—</span> : <Money value={x.bought_profit / x.bought_units} />}
       </div>
+      <ReportNotes x={x} />
       <p className="muted">Итог включает расходы отказов и возвратов за выбранный период. Реклама без привязки к заказу учитывается в общем итоге бизнеса.</p>
       <div className="detail-line"><span>Прибыль выкупленных заказов · {x.bought_units} шт.</span><Money value={x.bought_profit??0}/></div>
-      <div className="detail-line"><span>Результат отказов и возвратов · {x.exception_units??0} шт.</span><Money value={x.exception_profit??0}/></div>
+      <div className="detail-line"><span>Результат отказов и возвратов · {x.exception_units??0} шт.</span>{x.unreported_exceptions && x.unreported_exceptions === x.exception_units && !x.exception_profit ? <span>Нет данных</span> : <Money value={x.exception_profit??0}/>}</div>
       {!!x.other_profit&&<div className="detail-line"><span>Результат остальных заказов</span><Money value={x.other_profit}/></div>}
       <details><summary>По заказам · {x.orders?.length??0}</summary>
         {(x.orders??[]).map((o:Row,i:number)=><article className="line-block" key={o.order_id+"/"+i}>
@@ -550,7 +559,11 @@ function Economy({ x }: { x: Row }) {
           {o.financial_state==="awaiting_buyout"?<p className="muted">Ожидается выкуп. Прибыль по продаже еще не рассчитана.</p>:
            o.financial_state==="return_finance_pending"?<p className="muted">Проверяем итоговые операции по возврату. Финансовый результат предварительный.</p>:
            o.accrual_pending?<p className="muted">Ожидается финансовый отчет. Результат предварительный.</p>:null}
-          {[["Выручка","revenue"],["Себестоимость","cost"],["Расходы площадки","fees"],["Относимые расходы","expenses"],["Результат до налога","profit"]].map(([label,key])=><div className="detail-line" key={key}><span>{label}</span>{o.financial_state==="awaiting_buyout"&&["revenue","cost","profit"].includes(key)&&!o[key]?<span>—</span>:<Money value={o[key]??0}/>}</div>)}
+          {[["Выручка","revenue"],["Себестоимость","cost"],["Расходы площадки","fees"],["Относимые расходы","expenses"],["Результат до налога","profit"]].map(([label,key])=>{
+            const missing = (o.financial_state==="awaiting_buyout" && ["revenue","cost","profit"].includes(key)) ||
+              (o.accrual_pending && ["revenue","fees","profit"].includes(key))
+            return <div className="detail-line" key={key}><span>{label}</span>{missing && !o[key] ? <span>—</span> : <Money value={o[key]??0}/>}</div>
+          })}
         </article>)}
       </details>
       <details>
@@ -1061,6 +1074,7 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
                 <ChevronRight size={14} aria-hidden="true" className={taxOpen ? "tax-chevron open" : "tax-chevron"} />
               </button>
             </div>
+            <ReportNotes x={t} />
             <div id="profit-tax-estimate" className="profit-tax-details" hidden={!taxOpen}>
               <div className="detail-line"><span>Примерный налог · Ozon + Яндекс</span><b>≈ {rub(t.tax)}</b></div>
               <div className="detail-line"><span>Ozon</span><b>{rub(t.tax_by_marketplace?.ozon ?? 0)}</b></div>

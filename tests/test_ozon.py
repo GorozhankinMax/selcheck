@@ -109,3 +109,27 @@ def test_posting_report_retries_short_limit_once(monkeypatch):
     monkeypatch.setattr(ozon.time, "sleep", waits.append)
     assert ozon.posting_finance("1-2-3")["rows"] == []
     assert waits == [2]
+
+
+def test_accrual_limit_shared_by_worker_and_diagnostics(monkeypatch):
+    calls = []
+    def request(path, body):
+        calls.append(path)
+        if len(calls) == 1:
+            raise HTTPException(429, headers={"Retry-After": "120"})
+        return {}
+    monkeypatch.setattr(ozon, "_request", request)
+    monkeypatch.setattr(ozon, "_accrual_retry_at", 0)
+    now = [1000]
+    monkeypatch.setattr(ozon, "time", type("Clock", (), {"monotonic":lambda:now[0]}))
+    with pytest.raises(HTTPException):
+        ozon.diagnostic_request("/v1/finance/accrual/by-day", {})
+    now[0] += 10
+    with pytest.raises(HTTPException) as limited:
+        ozon.diagnostic_request("/v1/finance/accrual/postings", {})
+    assert limited.value.headers["Retry-After"] == "110"
+    assert len(calls) == 1
+    assert ozon.diagnostic_request("/v1/returns/list", {}) == {}
+    now[0] += 110
+    assert ozon.diagnostic_request("/v1/finance/accrual/types", {}) == {}
+    assert len(calls) == 3

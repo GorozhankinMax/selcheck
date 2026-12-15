@@ -93,7 +93,15 @@ def check(body: Check, request: Request):
         raise HTTPException(422,"Период проверки: до 28 дней, не в будущем")
     try:
         if job and (job["from"],job["to"],job.get("number")) == (str(body.start),str(body.end),body.number):
-            report_rows = reports.collect(job["id"])
+            try:
+                report_rows = reports.collect(job["id"])
+            except reports.FailedReport:
+                with Session.begin() as db:
+                    lock(db)
+                    failed = ledger.record(db,client,"control","preview_report")
+                    if failed and failed.data == job:
+                        db.delete(failed)
+                raise
         else:
             if job and stamp()-stamp(job["at"]) < timedelta(minutes=2):
                 raise HTTPException(429,"Новый отчет можно заказать через 2 минуты")

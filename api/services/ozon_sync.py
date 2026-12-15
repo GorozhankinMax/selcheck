@@ -87,7 +87,8 @@ def gather(config, now, day, known):
             continue
         ordered = raw.get("created_at") or raw.get("in_process_at")
         if raw.get("posting_number") == number and ordered:
-            postings[number] = {"number":number, "date":ordered, "scheme":scheme,
+            postings[number] = {"number":number, "order_number":raw.get("order_number"),
+                                      "date":ordered, "scheme":scheme,
                                       "status":raw["status"], "items":[feed.posting_item(i) for i in raw["products"]]}
     multiple = {(p["number"], str(i["sku"])) for p in postings.values() for i in p["items"]
                 if i.get("offer_id") in config["offers"] and int(i["quantity"]) > 1}
@@ -154,8 +155,9 @@ def sync():
                 if kind and event.get("final") is False:
                     # Ozon can publish warehouse receipt late. Hold later FBO
                     # allocations for this model until the actual date is known.
-                    for pid in pids:
-                        blocked.add((pid, "fbo"))
+                    if event.get("pickup_status") != "MovingToSeller":
+                        for pid in pids:
+                            blocked.add((pid, "fbo"))
                     issues.append({"ref":ref,"number":event["number"], "return":True,
                                    "message":"Возврат в пути. Ожидаем подтверждения приема от Ozon"})
                     continue
@@ -165,7 +167,9 @@ def sync():
                     if decision:
                         event = {**event, **decision.data}
                 lane = event["scheme"] if kind == 0 else dest
-                if any((pid, lane) in blocked for pid in pids):
+                # Confirmed receipts restore their own original allocations.
+                # A different unresolved order cannot invalidate that receipt.
+                if not kind and any((pid, lane) in blocked for pid in pids):
                     issues.append({"ref":ref, "message":"Ожидает разбора более ранней операции"})
                     continue
                 try:
@@ -188,9 +192,20 @@ def sync():
                 ledger.save(db, client, "day", day.isoformat(), {"charges": charges, "tax_schema_version":1})
             # Reconcile complete day snapshots with persistent posting allocations.
             net = defaultdict(int)
+            sale_evidence = defaultdict(bool)
             excluded = 0
             pending = []
             general = []
+            by_order = defaultdict(set)
+            for event in rows(db, OzonRecord, client=client, kind="event_post"):
+                if event.data.get("order_number"):
+                    by_order[event.data["order_number"]].add(event.ref)
+            # Include previously seen splits even if the latest API page omitted them.
+            for post in rows(db, OzonRecord, client=client, kind="posting"):
+                parent = post.ref.rpartition("-")[0]
+                if parent in by_order:
+                    by_order[parent].add(post.ref)
+            unique_postings = {number:next(iter(refs)) for number,refs in by_order.items() if len(refs)==1}
             for snapshot in rows(db, OzonRecord, client=client, kind="day"):
                 fees = []
                 cutoff = max(stamp(v["as_of"]) for v in config["opening"].values())
@@ -200,7 +215,7 @@ def sync():
                         general.append({**fee,"date":snapshot.ref})
                     else:
                         fees.append(fee)
-                allocations, old, unresolved = ledger.distribute(db, client, fees, snapshot.ref)
+                allocations, old, unresolved = ledger.distribute(db, client, fees, snapshot.ref, unique_postings, sale_evidence)
                 for oid, amount in allocations.items():
                     net[str(oid)] += amount
                 excluded += old
@@ -208,6 +223,9 @@ def sync():
             for oid in ledger.incomplete_orders(db, client, pending):
                 net.pop(str(oid), None)
             ledger.save(db, client, "control", "net", dict(net))
+            ledger.save(db, client, "control", "expenses_only", {
+                str(oid): True for oid, sale in sale_evidence.items()
+                if not sale and net.get(str(oid), 0) < 0})
             ledger.save(db, client, "control", "general", {"items":general})
             next_day = day + timedelta(days=1)
             sweep = date.fromisoformat(progress.get("sweep", str(first)))
