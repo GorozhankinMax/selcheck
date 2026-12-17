@@ -740,14 +740,14 @@ function PlanningCard({ p }: { p: Row }) {
         <h2>{p.name}</h2>
         <span className={"priority " + x.priority}>
           {x.overdue ? "Задержка" : x.missed ? "Риск дефицита" : x.recommended ? "К закупке" :
-            !x.observed ? "Нет данных" : "В запасе"}
+            !x.observed ? "Нет данных" : !x.speed ? "Нет расхода" : "В запасе"}
         </span>
       </div>
       <div className="two">
         <Metric label={x.overdue ? "Без задержанной партии" : "Если заказать сегодня"} value={x.observed ? x.recommended + " шт." : "—"}
           sub={x.reorder ? "Заказать до " + day(x.reorder) : undefined} />
         <Metric label="Заказов в день" value={x.observed ? rate(x.gross) + " шт." : "—"}
-          sub={trend || "Мало данных для тренда"} />
+          sub={trend || "Тренд не подтверждён"} />
       </div>
       {x.overdue > 0 && <p>Проверьте поставку на {x.overdue} шт. Её срок прошёл.</p>}
       {x.missed > 0 && <p>До прихода нового заказа может не хватить ≈ {x.missed} шт.</p>}
