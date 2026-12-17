@@ -15,6 +15,7 @@ from api.services.common import stamp
 
 
 def prepare_ozon(setup, monkeypatch):
+    monkeypatch.setattr(ozon_sync.feed, "buyouts", lambda *args: [])
     client, admin, member, sessions = setup
     monkeypatch.setenv('OZON_CLIENT_ID','store')
     monkeypatch.setenv('OZON_API_KEY','test')

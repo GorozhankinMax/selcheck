@@ -1,8 +1,8 @@
 import {useEffect,useState} from "react";
-import {PackageCheck,ChevronDown,ChevronRight} from "lucide-react";
+import {ChevronDown} from "lucide-react";
 import {api,command,iso,today,Row} from "./api";
 
-function counted(n:number,words:string[]) {const k=new Intl.PluralRules("ru").select(n);return `${n} ${words[k==="one"?0:k==="few"?1:2]}`;}
+export function counted(n:number,words:string[]) {const k=new Intl.PluralRules("ru").select(n);return `${n} ${words[k==="one"?0:k==="few"?1:2]}`;}
 
 function ReturnRow({row,admin,refresh}:{row:Row;admin:boolean;refresh:()=>Promise<void>}) {
   const [expanded,setExpanded]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -32,24 +32,27 @@ function ReturnRow({row,admin,refresh}:{row:Row;admin:boolean;refresh:()=>Promis
   </article>;
 }
 
-export function ReturnInbox({initial=[],admin,reload}:{initial?:Row[];admin:boolean;reload?:()=>Promise<void>}) {
+export function useReturns(initial:Row[] = []) {
   const [items,setItems]=useState(initial),[error,setError]=useState("");
-  const [expanded,setExpanded]=useState<string>();
   useEffect(()=>{let active=true;
     const refresh=()=>api("/returns").then(r=>{if(active){setItems(r.items);setError("");}}).catch(e=>{if(active)setError(e.message);});
     refresh();const timer=setInterval(refresh,30000);return()=>{active=false;clearInterval(timer);};
   },[]);
+  return {items,error,setItems};
+}
+
+export function ReturnInbox({initial,admin,reload}:{initial?:Row[];admin:boolean;reload?:()=>Promise<void>}) {
+  const {items,error,setItems}=useReturns(initial);
   async function refresh(){const r=await api("/returns");setItems(r.items);await reload?.();}
-  const groups=[{id:"pickup",title:"К получению",rows:items.filter(r=>r.ready)},
-    {id:"collected",title:"Принять на склад",rows:items.filter(r=>r.collected)}].filter(g=>g.rows.length);
-  if(!groups.length)return null;
-  return <>{groups.map(group=><section className="return-pickups" key={group.id}>
-    <button className="dispatch-banner" aria-expanded={expanded===group.id} onClick={()=>setExpanded(expanded===group.id?undefined:group.id)}>
-      <span className="icon-tile"><PackageCheck/></span><span><b>{group.title}</b><small>{group.id==="collected"?"Уже получены · ":""}{counted(group.rows.length,["возврат","возврата","возвратов"])} · {counted(group.rows.reduce((n,r)=>n+r.quantity,0),["товар","товара","товаров"])}</small></span><ChevronRight/>
-    </button>
-    {expanded===group.id&&<div className="card return-inbox">
-      {error&&<p className="error" role="alert">Не удалось обновить возвраты: {error}</p>}
+  const groups=[{title:"Можно забрать",rows:items.filter(r=>r.ready)},
+    {title:"Принять на склад",rows:items.filter(r=>r.collected)}];
+  return <>
+    <div className="heading"><h1>К получению</h1></div>
+    {error&&<p className="error" role="alert">Не удалось обновить возвраты: {error}</p>}
+    {!items.length&&!error&&<section className="card">Нет возвратов к получению</section>}
+    {groups.map(group=>group.rows.length>0&&<section className="card return-inbox" key={group.title}>
+      <h2>{group.title} · {group.rows.length}</h2>
       {group.rows.map(r=><ReturnRow key={r.client+"/"+r.ref} row={r} admin={admin} refresh={refresh}/>)}
-    </div>}
-  </section>)}</>;
+    </section>)}
+  </>;
 }

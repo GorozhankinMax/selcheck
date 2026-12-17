@@ -333,6 +333,19 @@ def report(db, start, end, calculated=None):
             str(key): totals([x for x in selected if x[dimension] == key])
             for key in set(x[dimension] for x in selected)
         }
+    # Order-level fees include refusals and returns. General platform charges
+    # are not in those rows. Bank receipts have a separate accounting date.
+    proceeds = {}
+    for mp in ("ozon", "yandex", "avito"):
+        group = groups["marketplace"].get(mp, {})
+        proceeds[mp] = (group.get("revenue", 0) - group.get("fees", 0)
+                        - total.get(f"{mp}_general_expenses", 0))
+    total["proceeds_by_marketplace"] = proceeds
+    total["proceeds"] = sum(proceeds.values())
+    total["proceeds_margin"] = (
+        str(Decimal(total["net_profit"]) * 100 / total["proceeds"])
+        if total["proceeds"] > 0 else None
+    )
     groups["product_marketplace"] = {
         str(pid): {
             mp: totals(
@@ -392,61 +405,8 @@ def report(db, start, end, calculated=None):
 
 
 def procurement(db, product):
-    s = stock(db, product.id)
-    orders = {o.id: o for o in rows(db, Order)}
-    now = stamp()
-    rates = {}
-    cancels = {}
-    for days in [7, 30, 90]:
-        relevant = [
-            i
-            for i in rows(db, OrderItem, product_id=product.id)
-            if now - timedelta(days=days) <= stamp(orders[i.order_id].ordered_at) <= now
-        ]
-        count = sum(i.quantity for i in relevant)
-        cancelled = sum(i.quantity for i in relevant if orders[i.order_id].cancelled_at)
-        rates[str(days)] = str(Decimal(count) / days)
-        cancels[str(days)] = str(Decimal(cancelled) / count if count else 0)
-    speed = sum(
-        Decimal(rates[str(d)]) * (1 - Decimal(cancels[str(d)])) * w
-        for d, w in [(7, Decimal(".5")), (30, Decimal(".3")), (90, Decimal(".2"))]
-    )
-    leads = [
-        (stamp(s.received_at) - stamp(s.ordered_at)).days
-        for s in rows(db, Shipment, status="RECEIVED")
-        if any(
-            i.product_id == product.id for i in rows(db, ShipmentItem, shipment_id=s.id)
-        )
-    ]
-    lead = rounded(Decimal(sum(leads)) / len(leads)) if leads else product.lead_days
-    from decimal import ROUND_CEILING
-
-    recommend = max(
-        0,
-        int(
-            (
-                speed * (lead + product.target_days)
-                - s["available"]
-                - s["CHINA_IN_TRANSIT"]
-            ).to_integral_value(rounding=ROUND_CEILING)
-        ),
-    )
-    coverage = str(Decimal(s["available"]) / speed) if speed else None
-    return {
-        "rates": rates,
-        "cancellation_rates": cancels,
-        "speed": str(speed),
-        "lead_days": lead,
-        "target_days": product.target_days,
-        "coverage": coverage,
-        "recommended": recommend,
-        "priority": (
-            "critical"
-            if speed and Decimal(s["available"]) / speed < lead
-            else "soon" if recommend else "normal"
-        ),
-        "formula": "Темп = 50% × 7 дней + 30% × 30 дней + 20% × 90 дней, каждый с поправкой на отмены. Закуп = округление вверх(темп × (срок + целевой запас) − доступно − в пути).",
-    }
+    from .planning import forecast
+    return forecast(db, product, config(db))
 
 
 def shipment_economics(db, sid, calculated=None):

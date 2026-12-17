@@ -126,7 +126,13 @@ def settings(db, user, p):
         fail("Ставка от 0 до 100%")
     if p.get("tax_basis") not in ["order", "actual"]:
         fail("Выберите расчетную налоговую базу")
-    for key in ["tax_bps", "tax_basis", "timezone"]:
+    if "safety_days" in p:
+        p["safety_days"] = integer(p["safety_days"])
+        if p["safety_days"] > 365:
+            fail("Страховой запас от 0 до 365 дней")
+    if "planning_alerts" in p and not isinstance(p["planning_alerts"], bool):
+        fail("Некорректная настройка уведомлений")
+    for key in ["tax_bps", "tax_basis", "timezone", "safety_days", "planning_alerts"]:
         if key in p:
             if key == "timezone":
                 from zoneinfo import ZoneInfo

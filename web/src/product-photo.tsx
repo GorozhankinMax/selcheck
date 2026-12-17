@@ -52,10 +52,12 @@ function PhotoCrop({file,busy,onSave,onClose}: {file:File;busy:boolean;onSave:(b
     if (!source || locked) return;
     setProcessing(true);setError("");
     try {
-      const canvas = document.createElement("canvas");canvas.width=900;canvas.height=900;
+      const side = Math.max(1, Math.min(900, Math.round(300/scale)));
+      const canvas = document.createElement("canvas");canvas.width=side;canvas.height=side;
       const context=canvas.getContext("2d");if(!context)throw new Error("Не удалось обработать фото");
-      context.drawImage(source.image,((width-300)/2-offset.x)/scale,((height-300)/2-offset.y)/scale,300/scale,300/scale,0,0,900,900);
-      const blob = await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error("Не удалось обработать фото")),"image/webp",0.9));
+      context.imageSmoothingQuality="high";
+      context.drawImage(source.image,((width-300)/2-offset.x)/scale,((height-300)/2-offset.y)/scale,300/scale,300/scale,0,0,side,side);
+      const blob = await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error("Не удалось обработать фото")),"image/webp",0.82));
       await onSave(blob);
     } catch(e) {setError((e as Error).message);}
     finally {setProcessing(false);}

@@ -359,6 +359,32 @@ def distribute(db, client, charges, day="", unique_postings=None, sale_evidence=
     return tracked, excluded, review
 
 
+def marketplace_buyouts(db, client, sale_evidence, incomplete, issues):
+    """Only supplement missing sales. Never turn a buyout into a cash receipt."""
+    groups = defaultdict(list)
+    for month in rows(db, OzonRecord, client=client, kind="buyout_month"):
+        for item in month.data["items"]:
+            groups[item["number"], item["sku"]].append(item)
+    extra = {}
+    for (number, sku), items in groups.items():
+        post = record(db, client, "posting", number)
+        line = post.data["lines"].get(sku) if post else None
+        if line and not line["ids"]:
+            continue
+        # A partial report cannot identify which physical unit was sold.
+        prices = {i["minor"] // i["qty"] for i in items}
+        if (not line or sum(i["qty"] for i in items) != line["qty"] or len(prices) != 1):
+            issues.append({"ref":number, "message":f"Проверьте выкуп Ozon для SKU {sku}: нет однозначного соответствия"})
+            continue
+        for oid in line["ids"]:
+            if oid in incomplete or sale_evidence.get(oid):
+                continue
+            order = db.get(Order, oid)
+            if order and order.internal_status == "BOUGHT":
+                extra[str(oid)] = next(iter(prices))
+    return extra
+
+
 def resolve_fee(db, user, p):
     client = client_id()
     progress = record(db, client, "control", "progress")

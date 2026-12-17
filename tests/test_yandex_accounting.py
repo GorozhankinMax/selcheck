@@ -135,6 +135,8 @@ def test_general_advertising_only_changes_business_total(setup, monkeypatch):
         assert report["total"]["yandex_general_expenses"] == 12345
         assert report["total"]["profit"] == 0
         assert report["total"]["net_profit"] == -12345
+        assert report["total"]["proceeds"] == -12345
+        assert report["total"]["proceeds_margin"] is None
         assert not report["groups"]["product_id"]
         assert economics.report(db, now-timedelta(days=30), now)["total"]["yandex_general_expenses"] == 0
 

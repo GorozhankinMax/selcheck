@@ -58,6 +58,13 @@ class Product(Row, Base):
     active = Column(Boolean, nullable=False, default=True)
 
 
+class DemandForecast(Base):
+    __tablename__ = "demand_forecasts"
+    product_id = Column(ForeignKey("products.id"), primary_key=True)
+    day = Column(String(10), primary_key=True)
+    data = Column(JSON, nullable=False)
+
+
 class Supplier(Row, Base):
     __tablename__ = "suppliers"
     name = Column(String(150), nullable=False, unique=True)

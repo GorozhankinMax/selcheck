@@ -9,6 +9,7 @@ def test_cutover_late_fee_mixed_sale_and_old_fbo_return(setup, monkeypatch):
     client, admin, member, sessions = setup
     monkeypatch.setenv("OZON_CLIENT_ID", "store")
     monkeypatch.setenv("OZON_API_KEY", "test")
+    monkeypatch.setattr(ozon_sync.feed, "buyouts", lambda *args: [])
     monkeypatch.setattr(ozon_sync, "Session", sessions)
     monkeypatch.setattr("api.adapters.ozon_stock.available_fbo", lambda offers: {o:0 for o in offers})
     start = stamp()
@@ -76,6 +77,7 @@ def test_unresolved_ozon_return_keeps_fbs_orders_moving(setup, monkeypatch):
     client, admin, _, sessions = setup
     monkeypatch.setenv("OZON_CLIENT_ID", "store")
     monkeypatch.setenv("OZON_API_KEY", "test")
+    monkeypatch.setattr(ozon_sync.feed, "buyouts", lambda *args: [])
     monkeypatch.setattr(ozon_sync, "Session", sessions)
     monkeypatch.setattr("api.adapters.ozon_stock.available_fbo", lambda offers: {o:0 for o in offers})
     with sessions.begin() as db:

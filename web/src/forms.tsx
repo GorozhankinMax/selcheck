@@ -90,7 +90,7 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
       supplier: data.suppliers.find(s => s.id === item.supplier_id)?.name || "",
       date: new Date(new Date(item.ordered_at).getTime() - new Date(item.ordered_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16),
     } : {}),
-    ...(kind === "settings" ? data.settings : {}),
+    ...(kind === "settings" ? { safety_days: 10, planning_alerts: false, ...data.settings } : {}),
 
   }));
   const [lines, setLines] = useState<Row[]>(() =>
@@ -422,6 +422,8 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
           tax_bps: Number(v.tax_bps),
           tax_basis: v.tax_basis,
           timezone: v.timezone,
+          safety_days: Number(v.safety_days),
+          planning_alerts: v.planning_alerts,
         };
         break;
       case "user":
@@ -782,6 +784,14 @@ export function Forms({ kind, item = {}, data, save, busy }: Props) {
             "600 = 6%. Показан отдельно от прибыли. Авито исключено из расчета.",
           )}
           <p className="muted">Оценка по оплате покупателей и денежным доплатам из API. Баллы за скидки и старые товары не включаются.</p>
+          <h3>Планирование закупок</h3>
+          {field("safety_days", "Страховой запас, дней", "number", true,
+            "От 0 до 365. При нестабильных сроках доставки добавим запас на задержку.")}
+          <label className="check">
+            <input type="checkbox" checked={v.planning_alerts}
+              onChange={(e) => set("planning_alerts", e.target.checked)} />
+            Сообщать владельцу в Telegram о росте спроса, дефиците и сроках закупки
+          </label>
           {field(
             "timezone",
             "Часовой пояс бизнеса",

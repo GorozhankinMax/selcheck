@@ -6,6 +6,7 @@
 
 | Область | Вход и зависимости | Данные и правило | Проверки |
 |---|---|---|---|
+| Планирование закупок | PlanningCard → GET /api/state → economics.procurement → [planning.py](../api/services/planning.py) | OrderItem, Movement, ShipmentItem, DemandForecast. Только worker пишет дневные прогнозы. Уведомления включает администратор | [Прогноз](../tests/test_planning.py) |
 | HTTP и доступ | [main.py](../api/main.py) → COMMANDS → сервисы. [auth.py](../api/auth.py) проверяет вход и сессию. [session.py](../api/db/session.py) управляет транзакциями | User, Command, Audit (таблицы commands и audit_log). Повтор возвращает прежний результат, конфликт ключа отклоняется | [HTTP](../tests/test_api.py), [конкуренция](../tests/test_postgres.py) |
 | Клиент и периоды | [main.tsx](../web/src/main.tsx) → [views.tsx](../web/src/views.tsx), [forms.tsx](../web/src/forms.tsx) → [api.ts](../web/src/api.ts) → HTTP | Снимок и вычисленные отчёты сервера. Фильтры периода используют согласованные поля дат | [клиент](../web/tests/regressions.test.cjs), [периоды](../tests/test_periods.py) |
 | Товары и файлы | [catalog.py](../api/services/catalog.py), [product-photo.tsx](../web/src/product-photo.tsx), [main.py](../api/main.py) → S3 | Product, привязки SKU, ключи фото. Метаданные и объекты хранятся отдельно | [фото](../tests/test_product_photos.py), [Яндекс](../tests/test_yandex_shop_discovery.py) |

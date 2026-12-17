@@ -298,6 +298,9 @@ def test_profit_before_tax_and_tax_only_for_ozon_yandex(db):
     assert total["tax"] == 33480
     assert before["groups"]["marketplace"]["avito"]["tax"] == 0
     assert total["profit"] == total["net_profit"] == 3 * (205800 - 10000)
+    assert total["proceeds_by_marketplace"] == dict.fromkeys(ids, 205800)
+    assert total["proceeds"] == 617400
+    assert round(float(total["proceeds_margin"]), 1) == 95.1
     assert economics.shipment_economics(db, 1)["profit"] == total["profit"]
     # Tax settings change only the reference tax, never the business profit.
     catalog.settings(db, actor(db), {"tax_bps": 1000, "tax_basis": "actual"})

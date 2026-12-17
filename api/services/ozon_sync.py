@@ -102,6 +102,41 @@ def gather(config, now, day, known):
     return sorted(events, key=lambda x:x[:3]), charges
 
 
+def refresh_buyouts(first, today, now, previous):
+    """Fetch at most one due calendar month per tick, newest missing first."""
+    state = dict(previous)
+    if any(v.get("throttled") and stamp(v["next"]) > now for v in state.values()):
+        return state, None
+    month = today.replace(day=1)
+    due = []
+    while month >= first.replace(day=1):
+        key = month.isoformat()
+        retry = state.get(key, {}).get("next")
+        if not retry or stamp(retry) <= now:
+            due.append((month, key))
+        month = (month - timedelta(days=1)).replace(day=1)
+    if not due:
+        return state, None
+    month, key = min(due, key=lambda pair: state.get(pair[1], {}).get("next", ""))
+    end = min(today, (month + timedelta(days=32)).replace(day=1) - timedelta(days=1))
+    try:
+        items = feed.buyouts(max(first, month), end)
+    except Exception as exc:
+        delay = 300
+        throttled = isinstance(exc, HTTPException) and exc.status_code == 429
+        if throttled:
+            retry = (exc.headers or {}).get("Retry-After", "")
+            if str(retry).isdigit():
+                delay = max(delay, int(retry))
+        state[key] = {"next":(now + timedelta(seconds=delay)).isoformat(),
+                      "error":True, "throttled":throttled}
+        logging.getLogger(__name__).warning("Ozon buyout report %s failed (%s)", key, type(exc).__name__)
+        return state, None
+    interval = timedelta(hours=6) if (today - end).days < 31 else timedelta(days=7)
+    state[key] = {"next":(now + interval).isoformat()}
+    return state, (key, {"through":str(end), "items":items})
+
+
 def sync():
     client = ledger.client_id()
     if not client or not gate.acquire(blocking=False):
@@ -130,6 +165,7 @@ def sync():
         if tax_backfill:
             day = min(date.fromisoformat(tax_backfill[0]), today)
         events, charges = gather(config, now, day, known)
+        buyout_state, report = refresh_buyouts(first, today, now, progress.get("buyouts", {}))
         with Session.begin() as db:
             lock(db)
             current = ledger.record(db, client, "control", "progress")
@@ -190,6 +226,8 @@ def sync():
                             blocked.add((pid, loc))
             if charges is not None:
                 ledger.save(db, client, "day", day.isoformat(), {"charges": charges, "tax_schema_version":1})
+            if report:
+                ledger.save(db, client, "buyout_month", *report)
             # Reconcile complete day snapshots with persistent posting allocations.
             net = defaultdict(int)
             sale_evidence = defaultdict(bool)
@@ -220,7 +258,13 @@ def sync():
                     net[str(oid)] += amount
                 excluded += old
                 pending.extend({**r, "date":snapshot.ref} for r in unresolved)
-            for oid in ledger.incomplete_orders(db, client, pending):
+            incomplete = ledger.incomplete_orders(db, client, pending)
+            extra = ledger.marketplace_buyouts(db, client, sale_evidence, incomplete, issues)
+            for oid, amount in extra.items():
+                net[oid] += amount
+                sale_evidence[int(oid)] = True
+            ledger.save(db, client, "control", "buyout_net", extra)
+            for oid in incomplete:
                 net.pop(str(oid), None)
             ledger.save(db, client, "control", "net", dict(net))
             ledger.save(db, client, "control", "expenses_only", {
@@ -238,14 +282,17 @@ def sync():
                 next_day = day
                 sweep = date.fromisoformat(progress.get("sweep", str(first)))
             finance_error = "Финансовый отчет Ozon недоступен. Заказы обработаны, начисления будут загружены повторно." if charges is None else None
+            if any(value.get("error") for value in buyout_state.values()):
+                finance_error = ((finance_error or "") + " Отчет о выкупах Ozon недоступен. Повторим автоматически.").strip()
             ledger.save(db, client, "control", "progress", {
+                "buyouts":buyout_state,
                 "next":str(next_day), "sweep":str(sweep), "live":progress.get("live") or day == today,
                 "at":now.isoformat(), "issues":issues, "excluded":excluded, "pending":pending,
                 "finance_error":finance_error,"general":general})
             for process in ("orders", "finance"):
                 status = get(db, Integration, ("ozon", process))
                 status.status = "ERROR" if process == "finance" and finance_error else "CONNECTED"
-                if process == "orders" or charges is not None:
+                if process == "orders" or not finance_error:
                     status.last_synced_at = now
                 status.error = finance_error if process == "finance" else None
     except Exception as exc:

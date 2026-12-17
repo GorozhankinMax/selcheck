@@ -1,12 +1,12 @@
 import {ProductImage, ProductPhotoEditor} from "./product-photo";
 import {LabelsButton} from "./labels";
 import { OzonConnection } from "./ozon";
-import { ReturnInbox } from "./return-inbox";
+import { ReturnInbox, useReturns, counted } from "./return-inbox";
 import { YandexConnection } from "./yandex";
 import { ShipmentDocuments } from "./shipment-documents";
 import { useEffect, useState, ReactNode } from "react";
 import {
-  Package,
+  Package, PackageCheck,
   Truck,
   ArrowUpRight,
   ChevronRight,
@@ -121,14 +121,51 @@ function OrderCard({
     </div>
   );
 }
-export function Home({ data, go, open, periodControl, reload }: ViewProps) {
+const homeAmount = (minor: number) => (minor / 100).toLocaleString("ru-RU", {
+  style: "currency", currency: "RUB", minimumFractionDigits: minor % 100 ? 2 : 0,
+});
+
+function PeriodResult({ total: t }: { total: Row }) {
+  return (
+    <>
+      <details className="home-proceeds">
+        <summary>
+          <span>После удержаний</span>
+          <strong>{t.proceeds == null ? "—" : homeAmount(t.proceeds)}</strong>
+          <ChevronRight size={17} aria-hidden />
+        </summary>
+        <div className="proceeds-breakdown">
+          {Object.entries({ozon:"Ozon", yandex:"Яндекс Маркет", avito:"Авито"}).map(([id, name]) => (
+            <div key={id}><span>{name}</span><b>{rub(t.proceeds_by_marketplace?.[id])}</b></div>
+          ))}
+          <p>Учтены комиссии, логистика, возвраты и общие удержания площадок. Зачисления на счёт — в разделе «Движение средств».</p>
+          <p>Маржа = чистая прибыль до налога ÷ сумма после удержаний × 100%.</p>
+        </div>
+      </details>
+      <div className="home-bottom">
+        <Metric label="Чистая прибыль" value={
+          <span className={t.net_profit < 0 ? "negative" : "positive"}>{homeAmount(t.net_profit)}</span>
+        } sub={t.preliminary ? "До налога · оценка" : "До налога"} />
+        <Metric label="Маржа" value={t.proceeds_margin == null ? "—" :
+          Number(t.proceeds_margin).toLocaleString("ru-RU", {minimumFractionDigits:1, maximumFractionDigits:1}) + "%"}
+          sub="После удержаний" />
+      </div>
+    </>
+  );
+}
+
+export function Returns({data,reload}:ViewProps) {
+  return <ReturnInbox initial={data.return_inbox} admin={data.user.role==="admin"} reload={reload}/>;
+}
+
+export function Home({ data, go, open, periodControl }: ViewProps) {
+  const {items:returns,error}=useReturns(data.return_inbox);
   const r = data.report;
   const pending = data.orders.filter((o) => o.internal_status === "RESERVED");
   return (
     <>
       <Heading
         title="Обзор бизнеса"
-        sub="Все важное — под контролем"
         action={
           <button
             className="icon-button"
@@ -151,63 +188,56 @@ export function Home({ data, go, open, periodControl, reload }: ViewProps) {
             })}
           </span>
         </div>
-        <div className="two">
+        <div className="two home-pair">
           <Metric
             label="Заказано"
-            value={rub(r.today.ordered)}
+            value={homeAmount(r.today.ordered)}
             sub={`${r.today.ordered_units} шт.`}
           />
           <Metric
             label="Выкуплено"
-            value={rub(r.today.bought)}
+            value={homeAmount(r.today.bought)}
             sub={`${r.today.bought_units} шт.`}
           />
         </div>
       </Card>
-      {pending.length > 0 && (
-        <button className="dispatch-banner" onClick={() => go("dispatch")}>
-          <span className="icon-tile">
-            <Truck />
-          </span>
-          <span>
-            <b>К отправке</b>
-            <small>
-              {pending.length} заказов · {sumUnits(pending)} товаров
-            </small>
-          </span>
-          <ChevronRight />
-        </button>
-      )}
-      <ReturnInbox initial={data.return_inbox} admin={data.user.role==="admin"} reload={reload}/>
-      {periodControl}
-      <div className="section-title">
-        <h2>За выбранный период</h2>
-        <span className="muted">По дате заказа</span>
+      <div className="home-queues">
+        {pending.length > 0 && (
+          <button className="dispatch-banner" onClick={() => go("dispatch")}>
+            <span className="icon-tile"><Truck /></span>
+            <span><b>К отправке</b><small>{counted(pending.length,["заказ","заказа","заказов"])} · {sumUnits(pending)} шт.</small></span>
+            <ChevronRight />
+          </button>
+        )}
+        {(returns.length > 0 || error) && (
+          <button className="dispatch-banner" onClick={() => go("returns")}>
+            <span className="icon-tile"><PackageCheck /></span>
+            <span><b>{returns.length && returns.every(r=>r.collected) ? "На склад" : "К получению"}</b>
+              <small>{error ? "Проверить очередь" : counted(returns.length,["возврат","возврата","возвратов"]) + " · " + returns.reduce((n,r)=>n+r.quantity,0) + " шт."}</small>
+            </span>
+            <ChevronRight />
+          </button>
+        )}
       </div>
-      <Card>
-        <div className="metrics-grid">
+      <Card className="home-results">
+        {periodControl}
+        <div className="section-title">
+          <h2>За период</h2>
+          <span className="muted">По дате заказа</span>
+        </div>
+        <div className="two home-pair">
           <Metric
             label="Заказано"
-            value={rub(r.total.ordered)}
+            value={homeAmount(r.total.ordered)}
             sub={`${r.total.ordered_units} шт.`}
           />
           <Metric
             label="Выкуплено"
-            value={rub(r.total.revenue)}
+            value={homeAmount(r.total.revenue)}
             sub={`${r.total.bought_units} шт.`}
           />
-          <Metric
-            label="Чистая прибыль"
-            value={<Money value={r.total.net_profit} />}
-            sub={r.total.preliminary ? "Без вычета налога · предварительная" : "Без вычета налога"}
-          />
-          <Metric
-            label="Маржа бизнеса"
-            value={r.total.revenue ? `${((r.total.net_profit / r.total.revenue) * 100).toFixed(1)}%` : "—"}
-            sub="От выручки выкупов"
-          />
         </div>
-        <ReportNotes x={r.total} />
+        <PeriodResult total={r.total} />
         <Chart points={r.chart} />
       </Card>
       <div className="two compact">
@@ -353,7 +383,7 @@ export function Dispatch({ data, go, act }: ViewProps) {
     <>
       <Heading
         title="К отправке"
-        sub={`${orders.length} заказов · ${sumUnits(orders)} товаров`}
+        sub={counted(orders.length,["заказ","заказа","заказов"]) + " · " + counted(sumUnits(orders),["товар","товара","товаров"])}
       />
       <Card>
         <h2>Сегодня собрать</h2>
@@ -697,52 +727,49 @@ export function ProductDetail({ data, id, go, open, reload }: ViewProps) {
 }
 function PlanningCard({ p }: { p: Row }) {
   const x = p.planning;
+  if (!x.arrivals) return <Card><h2>{p.name}</h2><p>Обновите данные для расчёта закупки.</p></Card>
+  const day = (iso: string) => iso.split("-").reverse().join(".");
+  const rate = (n: number) => n.toLocaleString("ru-RU", {maximumFractionDigits: 2});
+  const trend = x.change == null ? "" : Math.abs(x.change) < 20 ? "Спрос стабилен" :
+    (x.change > 0 ? (x.change >= 50 ? "Резкий рост" : "Рост спроса") :
+      (x.change <= -50 ? "Резкий спад" : "Снижение спроса")) +
+    (x.change > 0 ? " +" : " ") + x.change + "%";
   return (
     <Card>
       <div className="section-title">
         <h2>{p.name}</h2>
         <span className={"priority " + x.priority}>
-          {x.priority === "critical"
-            ? "Критично"
-            : x.priority === "soon"
-              ? "Скоро"
-              : "Нормально"}
+          {x.overdue ? "Задержка" : x.missed ? "Риск дефицита" : x.recommended ? "К закупке" :
+            !x.observed ? "Нет данных" : "В запасе"}
         </span>
       </div>
       <div className="two">
-        <Metric label="Рекомендуется заказать" value={x.recommended + " шт."} />
-        <Metric
-          label="Запаса примерно"
-          value={
-            x.coverage ? Math.floor(Number(x.coverage)) + " дн." : "Нет спроса"
-          }
-        />
+        <Metric label={x.overdue ? "Без задержанной партии" : "Если заказать сегодня"} value={x.observed ? x.recommended + " шт." : "—"}
+          sub={x.reorder ? "Заказать до " + day(x.reorder) : undefined} />
+        <Metric label="Заказов в день" value={x.observed ? rate(x.gross) + " шт." : "—"}
+          sub={trend || "Мало данных для тренда"} />
       </div>
+      {x.overdue > 0 && <p>Проверьте поставку на {x.overdue} шт. Её срок прошёл.</p>}
+      {x.missed > 0 && <p>До прихода нового заказа может не хватить ≈ {x.missed} шт.</p>}
+      {x.arrivals.map((a: Row) => <div className="detail-line" key={a.day}>
+        <span>Ожидаем около {day(a.day)}</span><b>{a.quantity} шт.</b>
+      </div>)}
       <details>
-        <summary>Почему столько?</summary>
-        <p className="muted">{x.formula}</p>
-        <div className="detail-line">
-          <span>Доступно / в пути</span>
-          <b>
-            {p.stock.available} / {p.stock.CHINA_IN_TRANSIT}
-          </b>
-        </div>
-        {[7, 30, 90].map((d) => (
-          <div className="detail-line" key={d}>
-            <span>{d} дней · заказы</span>
-            <b>{Number(x.rates[d]).toFixed(2)} шт./день</b>
-          </div>
-        ))}
-        <div className="detail-line">
-          <span>Темп с поправкой на отмены</span>
-          <b>{Number(x.speed).toFixed(2)} шт./день</b>
-        </div>
-        <div className="detail-line">
-          <span>Срок / целевой запас</span>
-          <b>
-            {x.lead_days} / {x.target_days} дней
-          </b>
-        </div>
+        <summary>Как рассчитано</summary>
+        <div className="detail-line"><span>Свободно сейчас</span><b>{x.free} шт.</b></div>
+        <div className="detail-line"><span>Расход в день</span><b>{rate(x.speed)} шт.</b></div>
+        <div className="detail-line"><span>Запаса без поставок</span><b>{x.coverage == null ? "—" : rate(x.coverage) + " дн."}</b></div>
+        <p className="muted">{x.closed ? "Выкуплено " + x.keep + "% из " + x.closed + " шт. с известным исходом." : "Ещё нет завершённых продаж."} Срок доставки ≈ {x.lead_days} дн. После неё планируем запас на {x.target_days} дн. и ещё {x.safety} дн. на случай задержки. Упущенные заказы не восполняем. Количество рассчитано для заказа сегодня. К указанному сроку пересчитайте объём с учётом новых продаж.</p>
+        <p className="muted">Дней в наличии по данным склада и заказов — {x.observed}{x.last && ", последний " + day(x.last)}. Сравниваем последние 7 таких дней с предыдущими 28 или доступной частью этого периода.</p>
+        {x.means.map((m: number | null, i: number) => m != null && <div key={i} className="detail-line">
+          <span>{["Последние 7", "Предыдущие 23", "Ещё 60"][i]} дн. · вес {x.weights[i]}</span><b>{rate(m)} шт./день</b>
+        </div>)}
+        <p className="muted">Усредняем темп по указанным весам. При устойчивом росте от 20% приближаем прогноз к темпу последней недели.</p>
+        <h3>Прогноз и факт · шт.</h3>
+        {x.history.map((h: Row) => <div className="detail-line" key={h.day}>
+          <span>Неделя с {day(h.day)}</span><b>{h.expected} / {h.actual}</b>
+        </div>)}
+        {x.history.length < 3 && <p className="muted">После трёх полных недель в наличии выберем веса с наименьшей ошибкой.</p>}
       </details>
     </Card>
   );
@@ -758,6 +785,8 @@ export function Planning({ data }: ViewProps) {
         .filter((p) => p.active)
         .sort(
           (a, b) =>
+            (["critical","soon","normal"].indexOf(a.planning.priority) -
+             ["critical","soon","normal"].indexOf(b.planning.priority)) ||
             Number(a.planning.coverage ?? Infinity) -
             Number(b.planning.coverage ?? Infinity),
         )
@@ -1044,7 +1073,7 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
     t = r.total;
   return (
     <>
-      <Heading title="Финансы" sub="Экономика и деньги — отдельно" />
+      <Heading title="Финансы" />
       {fileError && <p className="error">{fileError}</p>}
       <Tabs
         value={tab}
@@ -1060,13 +1089,8 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
           <Card className="profit-card">
             <div className="profit-heading">
             <Metric
-              label="Чистая прибыль бизнеса"
+              label="Чистая прибыль"
               value={<Money value={t.net_profit} />}
-              sub={
-                t.preliminary
-                  ? "Без вычета налога · часть данных предварительная"
-                  : "Без вычета налога"
-              }
             />
               <button type="button" className="tax-toggle" aria-expanded={taxOpen} aria-controls="profit-tax-estimate" onClick={() => setTaxOpen(!taxOpen)}>
                 <ReceiptText size={16} aria-hidden="true" />
@@ -1074,7 +1098,6 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
                 <ChevronRight size={14} aria-hidden="true" className={taxOpen ? "tax-chevron open" : "tax-chevron"} />
               </button>
             </div>
-            <ReportNotes x={t} />
             <div id="profit-tax-estimate" className="profit-tax-details" hidden={!taxOpen}>
               <div className="detail-line"><span>Примерный налог · Ozon + Яндекс</span><b>≈ {rub(t.tax)}</b></div>
               <div className="detail-line"><span>Ozon</span><b>{rub(t.tax_by_marketplace?.ozon ?? 0)}</b></div>
@@ -1097,6 +1120,11 @@ export function Finances({ data, open, go, act, reload }: ViewProps) {
                 <b>{rub(t[key])}</b>
               </div>
             ))}
+            <details className="calculation-notes">
+              <summary>Как рассчитана прибыль</summary>
+              <p className="muted">Прибыль указана до налога.{t.preliminary && " Расчёт предварительный."}</p>
+              <ReportNotes x={t} />
+            </details>
           </Card>
           {[
             ["По товарам", "product_id"],
@@ -1294,7 +1322,7 @@ export function SettingsView({ data, open, go, marketplace=null }: ViewProps & {
             icon={<Settings size={18} />}
             onClick={() => open("settings")}
           >
-            Учет и расчетный налог
+            Учёт, налог и закупки
           </LinkRow>
         )}
         <LinkRow icon={<History size={18} />} onClick={() => go("audit")}>

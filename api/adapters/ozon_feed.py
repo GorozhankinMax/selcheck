@@ -131,6 +131,26 @@ def item_breakdown(raw, fee):
     return parts if sum(parts.values()) == fee["minor"] else {}
 
 
+def buyouts(start, end):
+    """One complete interval, no cursor. Retry on a later worker tick."""
+    raw = diagnostic_request("/v1/finance/products/buyout",
+                             {"date_from": str(start), "date_to": str(end)})
+    if not isinstance(raw["products"], list) or raw.get("has_next"):
+        raise ValueError("Неполный отчет о выкупах Ozon")
+    result = []
+    for item in raw["products"]:
+        number = item["posting_number"]
+        sku = str(integer(item["sku"], 1))
+        qty = integer(item["quantity"], 1)
+        amount = money(item["amount"])
+        if (not isinstance(number, str) or not number.strip() or not amount
+                or item.get("currency_code", "RUB") != "RUB"
+                or money(item["buyout_price"]) * qty != amount):
+            raise ValueError("Некорректная строка выкупа Ozon")
+        result.append({"number":number, "sku":sku, "qty":qty, "minor":amount})
+    return result
+
+
 def daily(day):
     body = {"date": str(day), "last_id": ""}
     result = []

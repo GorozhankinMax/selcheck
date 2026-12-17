@@ -12,7 +12,7 @@ from .common import serialize
 
 
 TABLES = (
-    m.Product, m.Supplier, m.Shipment, m.ShipmentItem, m.Batch,
+    m.Product, m.DemandForecast, m.Supplier, m.Shipment, m.ShipmentItem, m.Batch,
     m.Marketplace, m.Account, m.ProductMapping, m.Order, m.OrderItem,
     m.Movement, m.Allocation, m.OrderHistory, m.Return, m.Expense,
     m.ExpenseProduct, m.FinancialTransaction, m.Payout, m.PayoutOrder,

@@ -1,4 +1,6 @@
-import os, json, hashlib, uuid
+import os, json, hashlib, uuid, gzip
+from starlette.concurrency import run_in_threadpool
+from api.services.upload_size import compact
 from pathlib import Path
 from datetime import date as CalendarDate, datetime, timedelta
 from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Form
@@ -16,7 +18,7 @@ from api import auth
 from api.services import old_stock
 from api.services import return_inbox
 from api.services import inspection
-from api.services import labels
+from api.services import labels, planning
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
@@ -25,11 +27,15 @@ from contextlib import asynccontextmanager, suppress
 @asynccontextmanager
 async def lifespan(app):
     task = asyncio.create_task(ozon_sync.worker())
+    planning_task = asyncio.create_task(planning.worker())
     yandex_task = asyncio.create_task(yandex_sync.worker())
     try:
         yield
     finally:
         task.cancel()
+        planning_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await planning_task
         yandex_task.cancel()
         with suppress(asyncio.CancelledError):
             await task
@@ -613,6 +619,7 @@ async def upload_product_photo(id: int, request: Request, file: UploadFile = Fil
            "image/webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None)
     if not typ:
         raise HTTPException(422, "Выберите фото PNG, JPEG или WebP")
+    data = await run_in_threadpool(compact, data, typ, product=True)
     key = "products/" + str(uuid.uuid4())
     client = storage()
     client.put_object(Bucket=os.environ["S3_BUCKET"], Key=key, Body=data, ContentType=typ)
@@ -701,10 +708,12 @@ async def upload_document(id, request, file, parent_model, document_model, paren
     )
     if not typ:
         raise HTTPException(422, "Поддерживаются PDF, PNG, JPEG и WebP")
-    key = "receipts/" + str(uuid.uuid4())
+    data = await run_in_threadpool(compact, data, typ)
+    packed = typ == "application/pdf" and data.startswith(b"\x1f\x8b")
+    key = "receipts/" + str(uuid.uuid4()) + (".gz" if packed else "")
     client = storage()
     client.put_object(
-        Bucket=os.environ["S3_BUCKET"], Key=key, Body=data, ContentType=typ
+        Bucket=os.environ["S3_BUCKET"], Key=key, Body=data, ContentType="application/gzip" if packed else typ
     )
     try:
         with Session.begin() as db:
@@ -750,8 +759,9 @@ def download_document(id, request, model):
         auth.current(request, db)
         doc = get(db, model, id)
         obj = storage().get_object(Bucket=os.environ["S3_BUCKET"], Key=doc.key)
+        data = obj["Body"].read()
         return Response(
-            obj["Body"].read(),
+            gzip.decompress(data) if doc.key.endswith(".gz") else data,
             media_type=doc.content_type,
             headers={
                 "Content-Disposition": "attachment",

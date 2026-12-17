@@ -1,4 +1,4 @@
-import { ReactNode } from "react";
+import { ReactNode, useState, useEffect, useRef } from "react";
 import { X, ChevronRight, PackageOpen, ArrowUpRight } from "lucide-react";
 import { rub } from "./api";
 export function Card({
@@ -156,55 +156,68 @@ export function LinkRow({
   );
 }
 export function Chart({ points }: { points: any[] }) {
-  const max = Math.max(1, ...points.flatMap((x) => [x.ordered, x.bought]));
-  const width = 600,
-    height = 130;
-  const path = (field: string) =>
-    points
-      .map(
-        (x, i) =>
-          `${i ? "L" : "M"} ${points.length > 1 ? (i / (points.length - 1)) * width : 0} ${height - (Number(x[field]) / max) * (height - 12)}`,
-      )
-      .join(" ");
+  const [cursor,setCursor] = useState<{x:number;y:number} | null>(null);
+  const chart = useRef<HTMLDivElement>(null);
+  const last = points.length - 1;
+  const max = Math.max(1,...points.flatMap(p=>[p.ordered,p.bought]));
+  const xAt = (i:number) => last > 0 ? i / last : 0.5;
+  const yAt = (amount:number) => 1 - amount / max;
+  const path = (key:string) => points.map((p,i)=>
+    (i ? "L" : "M") + xAt(i)*600 + " " + yAt(p[key])*140).join(" ");
+  const index = Math.round((cursor?.x ?? 0)*last);
+  const day = cursor && points[index];
+  const format = (v:number) => (v/100).toLocaleString("ru-RU",{maximumFractionDigits:2})+" ₽";
+  useEffect(()=>setCursor(null),[points]);
+  useEffect(()=>{
+    function clear(e:PointerEvent) {
+      if (!chart.current?.contains(e.target as Node)) setCursor(null);
+    }
+    document.addEventListener("pointerdown",clear);
+    return ()=>document.removeEventListener("pointerdown",clear);
+  },[]);
+  function point(e:React.PointerEvent<SVGSVGElement>) {
+    const rect=e.currentTarget.getBoundingClientRect();
+    const clamp=(n:number)=>Math.max(0,Math.min(1,n));
+    setCursor({x:clamp((e.clientX-rect.left)/rect.width),y:clamp((e.clientY-rect.top)/rect.height)});
+  }
+  if (!points.length) return null;
   return (
-    <div className="chart">
+    <div className="chart" ref={chart}>
       <div className="chart-legend">
-        <span>
-          <i />
-          Заказано
-        </span>
-        <span>
-          <i className="green" />
-          Выкуплено
-        </span>
+        <span><i/>Заказано<b>{day && format(day.ordered)}</b></span>
+        <span><i className="green"/>Выкуплено<b>{day && format(day.bought)}</b></span>
       </div>
-      <svg
-        viewBox={`0 0 ${width} ${height + 10}`}
-        role="img"
-        aria-label="Заказы и выкупы по датам заказов"
-      >
-        <path
-          d={`M0 40H600 M0 85H600 M0 130H600`}
-          stroke="#2b343d"
-          strokeDasharray="3 5"
-          fill="none"
-        />
-        <path
-          d={path("ordered")}
-          stroke="#5cb8ff"
-          fill="none"
-          strokeWidth="2.5"
-        />
-        <path
-          d={path("bought")}
-          stroke="#4ccc9c"
-          fill="none"
-          strokeWidth="2.5"
-        />
-      </svg>
-      <div className="chart-dates">
-        <span>{points[0]?.date}</span>
-        <span>{points.at(-1)?.date}</span>
+      <div className="chart-plot">
+        <svg viewBox="0 0 600 140" preserveAspectRatio="none" tabIndex={0}
+          role="slider" aria-label="Заказы и выкупы по датам заказов"
+          aria-valuemin={0} aria-valuemax={last} aria-valuenow={index}
+          aria-valuetext={day ? day.date + ", заказано " + rub(day.ordered) + ", выкуплено " + rub(day.bought) : points[0].date}
+          onPointerDown={point}
+          onPointerMove={e=>{if(e.pointerType==="mouse"||e.buttons) point(e);}}
+          onPointerLeave={e=>{if(e.pointerType==="mouse") setCursor(null);}}
+          onPointerCancel={()=>setCursor(null)} onBlur={()=>setCursor(null)}
+          onKeyDown={e=>{
+            if(e.key==="Escape") setCursor(null);
+            if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key)) return;
+            e.preventDefault();
+            const i=e.key==="Home"?0:e.key==="End"?last:Math.max(0,Math.min(last,index+(e.key==="ArrowLeft"?-1:1)));
+            setCursor({x:xAt(i),y:yAt(points[i].ordered)});
+          }}>
+          <path d="M0 35H600 M0 70H600 M0 105H600 M0 140H600" stroke="#33414d" strokeDasharray="3 5"/>
+          {["ordered","bought"].map((key,i)=>
+            <path key={key} d={path(key)} stroke={i?"#4ccc9c":"#5cb8ff"} fill="none"
+              vectorEffect="non-scaling-stroke" strokeWidth="1.6" strokeLinejoin="round"/>)}
+        </svg>
+        {(day || last===0) && ["ordered","bought"].map((key,i)=>
+          <i key={key} className="chart-dot" style={{left:xAt(index)*100+"%",top:yAt(points[index][key])*100+"%",background:i?"var(--green)":"var(--blue)"}}/>)}
+        {cursor && day && <div className="crosshair" style={{"--cx":cursor.x*100+"%","--cy":cursor.y*100+"%"} as React.CSSProperties}>
+          <span className="axis-value" style={cursor.x<0.45?{right:0}:{left:0}}>{format(Math.round(max*(1-cursor.y)))}</span>
+          <span className="axis-day">{day.date.split("-").reverse().join(".")}</span>
+        </div>}
+      </div>
+      <div className="chart-dates" style={{visibility:day?"hidden":"visible"}}>
+        <span>{points[0].date.split("-").reverse().join(".")}</span>
+        {last>0 && <span>{points[last].date.split("-").reverse().join(".")}</span>}
       </div>
     </div>
   );

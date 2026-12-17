@@ -33,6 +33,11 @@ def bases(db):
             for part in fee.get("tax_components", []):
                 for oid, amount in allocate(post, part["sku"], part["cash_minor"]).items():
                     result[oid] += amount
+    # Ozon itself purchases these units. Use the purchase amount before
+    # logistics, only for units not settled through ordinary accruals.
+    for snapshot in rows(db, OzonRecord, kind="control", ref="buyout_net"):
+        for oid, amount in snapshot.data.items():
+            result.setdefault(int(oid), amount)
     # The transaction report preserves buyer payments separately from points,
     # services and bank payouts. Do not infer taxable cash from the signed net.
     sources = {"платеж покупателя", "возврат платежа покупателя",

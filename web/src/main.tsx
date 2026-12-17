@@ -189,6 +189,8 @@ function App() {
         return <Views.Products {...props} />;
       case "finances":
         return <Views.Finances {...props} />;
+      case "returns":
+        return <Views.Returns {...props} />;
       case "dispatch":
         return <Views.Dispatch {...props} />;
       case "product":
